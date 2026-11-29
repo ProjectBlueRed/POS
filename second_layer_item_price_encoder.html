@@ -1,0 +1,1004 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>KahaPOS Layer 2 — Item &amp; Price Encoder</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600;700;800&display=swap" rel="stylesheet" />
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'system-ui', '-apple-system', 'sans-serif'],
+            mono: ['JetBrains Mono', 'ui-monospace', 'SFMono-Regular', 'monospace'],
+          },
+          colors: {
+            vfd: '#0c1a15',
+            surface: '#f4f6f2',
+            chassis: '#e6eae3',
+            accent: '#0f766e',
+          },
+        },
+      },
+    };
+  </script>
+  <style>
+    /* Tactile hardware key feel for retail utility buttons */
+    .tactile-key {
+      transition: transform 80ms ease, box-shadow 80ms ease, filter 120ms ease;
+      box-shadow: 0 3px 0 rgba(15, 23, 42, 0.16);
+    }
+    .tactile-key:hover {
+      filter: brightness(0.985);
+    }
+    .tactile-key:active {
+      transform: translateY(2px);
+      box-shadow: 0 1px 0 rgba(15, 23, 42, 0.16);
+    }
+    .tactile-key-dark {
+      box-shadow: 0 3px 0 rgba(0, 0, 0, 0.42);
+    }
+    .tactile-key-dark:active {
+      transform: translateY(2px);
+      box-shadow: 0 1px 0 rgba(0, 0, 0, 0.42);
+    }
+    .tabular-nums {
+      font-variant-numeric: tabular-nums;
+    }
+  </style>
+</head>
+<body class="bg-[#e6eae3] text-slate-900 font-sans antialiased min-h-screen flex flex-col">
+
+  <!-- Non-blocking Toast Banner (replaces alert/confirm) -->
+  <div id="toast-banner" role="status" aria-live="polite"
+    class="fixed bottom-4 left-1/2 -translate-x-1/2 z-50 pointer-events-none opacity-0 translate-y-2 transition-all duration-200 max-w-lg w-[92%]">
+    <div class="pointer-events-auto rounded-xl bg-[#0c1a15] text-emerald-300 border border-emerald-700/70 px-4 py-2.5 shadow-2xl flex items-center justify-between gap-3 font-mono text-xs sm:text-sm">
+      <span id="toast-message" class="truncate font-semibold">READY</span>
+      <button type="button" id="toast-close-btn"
+        class="text-emerald-200/70 hover:text-white px-1.5 py-0.5 rounded cursor-pointer"
+        aria-label="Dismiss notification">✕</button>
+    </div>
+  </div>
+
+  <!-- TOP UTILITY BAR -->
+  <header class="bg-[#0c1a15] text-white border-b-2 border-emerald-900/80 sticky top-0 z-30">
+    <div class="max-w-[1380px] mx-auto px-3 sm:px-5 py-2.5 sm:h-16 flex flex-wrap items-center justify-between gap-2.5">
+      <!-- Brand + Layer 2 Badge + Register Readiness Status -->
+      <div class="flex items-center gap-2.5 sm:gap-3 min-w-0">
+        <div class="w-9 h-9 rounded-lg bg-emerald-500/20 border border-emerald-400/50 text-emerald-300 flex items-center justify-center font-mono font-extrabold text-sm shrink-0">
+          L2
+        </div>
+        <div class="min-w-0">
+          <div class="flex items-center gap-2 flex-wrap">
+            <span class="font-extrabold tracking-tight text-sm sm:text-base text-white">
+              Second Layer: Item &amp; Price Encoder
+            </span>
+            <span id="register-ready-pill"
+              class="font-mono text-[11px] font-bold px-2 py-0.5 rounded bg-emerald-950 text-emerald-300 border border-emerald-700/60 tabular-nums">
+              0 ITEMS READY FOR REGISTER
+            </span>
+          </div>
+          <p class="font-mono text-[11px] text-emerald-200/70 truncate">
+            STORAGE KEY: <span class="text-emerald-300">pos_layer2_items_v1</span>
+          </p>
+        </div>
+      </div>
+
+      <!-- Navigation Back to First Layer POS Register -->
+      <div class="flex items-center gap-2">
+        <a href="./index.html" id="top-register-link"
+          class="tactile-key tactile-key-dark inline-flex items-center gap-1.5 px-3.5 sm:px-4 py-2 rounded-lg bg-emerald-400 hover:bg-emerald-300 text-slate-950 font-mono text-xs sm:text-sm font-extrabold border border-white/80 whitespace-nowrap">
+          <span>&larr; First Layer: POS Register</span>
+        </a>
+      </div>
+    </div>
+  </header>
+
+  <!-- MAIN WORKSPACE -->
+  <main class="flex-1 max-w-[1380px] w-full mx-auto p-3 sm:p-5 space-y-4 sm:space-y-5">
+
+    <!-- TOP GRID: PRIMARY ITEM ENCODING PANEL (7 COLS) + BULK QUICK-LOAD PANEL (5 COLS) -->
+    <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
+
+      <!-- PRIMARY ITEM ENCODING PANEL -->
+      <section aria-labelledby="encode-panel-heading"
+        class="lg:col-span-7 rounded-2xl bg-[#f4f6f2] border-2 border-slate-300 p-4 sm:p-5 shadow-sm flex flex-col justify-between space-y-4">
+        <div class="space-y-4">
+          <div class="flex flex-wrap items-start justify-between gap-2 pb-3 border-b border-slate-200">
+            <div>
+              <span class="font-mono text-[11px] font-extrabold uppercase tracking-wider px-2 py-0.5 rounded bg-teal-100 text-teal-900 border border-teal-300">
+                Single Item Encoder
+              </span>
+              <h1 id="encode-panel-heading" class="text-lg sm:text-xl font-extrabold text-slate-950 mt-1.5">
+                Encode Item &amp; Unit Price for Sale
+              </h1>
+            </div>
+
+            <!-- Currency Selector -->
+            <div class="flex items-center gap-1.5 bg-white border border-slate-300 rounded-xl px-2.5 py-1.5">
+              <label for="currency-select" class="font-mono text-[11px] font-bold uppercase text-slate-600">
+                Currency
+              </label>
+              <select id="currency-select"
+                class="font-mono text-xs font-extrabold text-slate-950 bg-transparent focus:outline-none cursor-pointer">
+                <option value="₱" selected>PHP (₱)</option>
+                <option value="$">USD ($)</option>
+                <option value="€">EUR (€)</option>
+              </select>
+            </div>
+          </div>
+
+          <form id="single-encode-form" class="space-y-3.5" novalidate>
+            <div class="grid grid-cols-1 sm:grid-cols-12 gap-3">
+              <div class="sm:col-span-7">
+                <label for="item-name-input" class="block font-mono text-xs font-bold uppercase text-slate-700 mb-1">
+                  Item Name <span class="text-rose-600">*</span>
+                </label>
+                <input type="text" id="item-name-input" required placeholder="e.g., Spanish Latte or Whole Sourdough"
+                  class="w-full rounded-xl bg-white border-2 border-slate-300 px-3.5 py-2.5 text-sm font-semibold text-slate-950 placeholder-slate-400 focus:outline-none focus:border-[#0f766e]" />
+              </div>
+
+              <div class="sm:col-span-5">
+                <label for="item-price-input" class="block font-mono text-xs font-bold uppercase text-slate-700 mb-1">
+                  Unit Price (<span class="active-curr-sym font-extrabold text-[#0f766e]">₱</span>) <span class="text-rose-600">*</span>
+                </label>
+                <div class="relative">
+                  <span class="active-curr-sym pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 font-mono text-sm font-extrabold text-slate-500">
+                    ₱
+                  </span>
+                  <input type="number" id="item-price-input" required min="0" step="0.01" placeholder="0.00"
+                    class="w-full rounded-xl bg-white border-2 border-slate-300 pl-8 pr-3 py-2.5 font-mono text-sm font-extrabold text-slate-950 tabular-nums placeholder-slate-400 focus:outline-none focus:border-[#0f766e]" />
+                </div>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-12 gap-3">
+              <div class="sm:col-span-5">
+                <label for="item-sku-input" class="block font-mono text-xs font-bold uppercase text-slate-700 mb-1">
+                  SKU / Code <span class="text-slate-400 font-normal">(Optional)</span>
+                </label>
+                <input type="text" id="item-sku-input" placeholder="e.g., SKU-101"
+                  class="w-full rounded-xl bg-white border border-slate-300 px-3.5 py-2 font-mono text-sm font-semibold text-slate-900 placeholder-slate-400 focus:outline-none focus:border-[#0f766e]" />
+              </div>
+
+              <div class="sm:col-span-7">
+                <label for="item-category-input" class="block font-mono text-xs font-bold uppercase text-slate-700 mb-1">
+                  Category / Tag
+                </label>
+                <div class="flex gap-2">
+                  <input type="text" id="item-category-input" list="category-suggestions" placeholder="e.g., Beverages, Bakery, Retail"
+                    class="flex-1 rounded-xl bg-white border border-slate-300 px-3.5 py-2 text-sm font-semibold text-slate-900 placeholder-slate-400 focus:outline-none focus:border-[#0f766e]" />
+                  <datalist id="category-suggestions">
+                    <option value="Beverages"></option>
+                    <option value="Food"></option>
+                    <option value="Bakery"></option>
+                    <option value="Retail"></option>
+                    <option value="Add-ons"></option>
+                  </datalist>
+                </div>
+              </div>
+            </div>
+
+            <div class="pt-1 flex flex-wrap items-center gap-2.5">
+              <button type="submit" id="add-save-item-btn"
+                class="tactile-key flex-1 min-w-[180px] py-3 px-5 rounded-xl bg-[#0f766e] hover:bg-[#115e59] text-white font-mono text-xs sm:text-sm font-extrabold uppercase tracking-wide cursor-pointer">
+                + Add &amp; Save Item
+              </button>
+              <button type="button" id="clear-single-form-btn"
+                class="tactile-key py-3 px-4 rounded-xl bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 font-mono text-xs font-bold uppercase cursor-pointer">
+                Clear Form
+              </button>
+            </div>
+          </form>
+        </div>
+
+        <div class="pt-3 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-slate-500">
+          <span>AUTO-SAVED TO BROWSER STORAGE ON EVERY CHANGE</span>
+          <span id="catalog-value-summary" class="font-bold text-slate-800 tabular-nums">CATALOG SUM: ₱0.00</span>
+        </div>
+      </section>
+
+      <!-- BULK QUICK-LOAD PANEL -->
+      <section aria-labelledby="bulk-panel-heading"
+        class="lg:col-span-5 rounded-2xl bg-[#f4f6f2] border-2 border-slate-300 p-4 sm:p-5 shadow-sm flex flex-col justify-between space-y-3.5">
+        <div class="space-y-3">
+          <div class="flex items-start justify-between gap-2 pb-3 border-b border-slate-200">
+            <div>
+              <span class="font-mono text-[11px] font-extrabold uppercase tracking-wider px-2 py-0.5 rounded bg-amber-100 text-amber-950 border border-amber-300">
+                Bulk Quick-Load
+              </span>
+              <h2 id="bulk-panel-heading" class="text-lg font-extrabold text-slate-950 mt-1.5">
+                Paste Lines to Batch-Load Items
+              </h2>
+            </div>
+            <button type="button" id="insert-bulk-example-btn"
+              class="tactile-key px-2.5 py-1.5 rounded-lg bg-white hover:bg-slate-100 text-slate-800 border border-slate-300 font-mono text-[11px] font-bold cursor-pointer shrink-0">
+              Sample Lines
+            </button>
+          </div>
+
+          <p class="text-xs text-slate-600 leading-relaxed">
+            Enter one item per line using <code class="font-mono bg-white px-1.5 py-0.5 rounded border border-slate-300 text-slate-800">Item Name, 12.50</code> or <code class="font-mono bg-white px-1.5 py-0.5 rounded border border-slate-300 text-slate-800">Item Name - 12.50</code>. Optional category or SKU after a comma is also supported.
+          </p>
+
+          <div>
+            <label for="bulk-lines-textarea" class="sr-only">Paste item lines for bulk loading</label>
+            <textarea id="bulk-lines-textarea" rows="5"
+              placeholder="House Espresso, 95.00&#10;Butter Croissant - 110.00&#10;Matcha Frappe, Beverages, 165.00, BEV-09"
+              class="w-full rounded-xl bg-white border-2 border-slate-300 p-3 font-mono text-xs sm:text-sm text-slate-950 placeholder-slate-400 focus:outline-none focus:border-[#0f766e]"></textarea>
+          </div>
+
+          <!-- Live Parsed Preview Box -->
+          <div class="rounded-xl bg-white border border-slate-300 p-3 space-y-2">
+            <div class="flex items-center justify-between font-mono text-[11px]">
+              <span class="font-extrabold uppercase text-slate-700">Live Parsed Preview</span>
+              <span id="bulk-preview-count" class="font-bold text-[#0f766e] tabular-nums">0 valid item(s)</span>
+            </div>
+            <div id="bulk-preview-list" class="max-h-28 overflow-y-auto space-y-1 font-mono text-xs text-slate-500 tabular-nums">
+              Paste lines above to preview parsed items before importing.
+            </div>
+          </div>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-2 pt-1">
+          <button type="button" id="bulk-append-btn"
+            class="tactile-key flex-1 min-w-[130px] py-2.5 px-3.5 rounded-xl bg-amber-300 hover:bg-amber-200 text-slate-950 border border-amber-500 font-mono text-xs font-extrabold uppercase cursor-pointer">
+            Append Parsed
+          </button>
+          <button type="button" id="bulk-replace-btn"
+            class="tactile-key flex-1 min-w-[150px] py-2.5 px-4 rounded-xl bg-[#0f766e] hover:bg-[#115e59] text-white font-mono text-xs font-extrabold uppercase cursor-pointer">
+            Import &amp; Replace
+          </button>
+        </div>
+      </section>
+    </div>
+
+    <!-- LIVE ENCODED CATALOG & REGISTER SYNC BAR -->
+    <section aria-labelledby="catalog-table-heading"
+      class="rounded-2xl bg-[#f4f6f2] border-2 border-slate-300 p-4 sm:p-5 shadow-sm space-y-4">
+
+      <!-- Toolbar: Search, Category Filter, Backup/Sample/Clear, and Primary Register CTA -->
+      <div class="flex flex-col xl:flex-row xl:items-center justify-between gap-3 pb-4 border-b border-slate-200">
+        <div>
+          <h2 id="catalog-table-heading" class="text-lg sm:text-xl font-extrabold text-slate-950 flex items-center gap-2 flex-wrap">
+            <span>Encoded Catalog</span>
+            <span id="catalog-count-badge"
+              class="font-mono text-xs font-extrabold px-2.5 py-0.5 rounded-full bg-slate-900 text-emerald-300 tabular-nums">
+              0
+            </span>
+          </h2>
+          <p class="text-xs text-slate-600 mt-0.5">
+            Edit item names or unit prices directly in the table. Changes save immediately to <code class="font-mono text-[11px] bg-white px-1 rounded border border-slate-300">pos_layer2_items_v1</code>.
+          </p>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-2">
+          <button type="button" id="load-sample-items-btn"
+            class="tactile-key px-3 py-2 rounded-xl bg-white hover:bg-slate-100 text-slate-800 border border-slate-300 font-mono text-xs font-bold cursor-pointer">
+            Load Sample Items
+          </button>
+          <button type="button" id="export-json-btn"
+            class="tactile-key px-3 py-2 rounded-xl bg-white hover:bg-slate-100 text-slate-800 border border-slate-300 font-mono text-xs font-bold cursor-pointer">
+            Export JSON
+          </button>
+          <button type="button" id="import-json-trigger-btn"
+            class="tactile-key px-3 py-2 rounded-xl bg-white hover:bg-slate-100 text-slate-800 border border-slate-300 font-mono text-xs font-bold cursor-pointer">
+            Import JSON
+          </button>
+          <input type="file" id="import-json-file-input" accept="application/json,.json" class="hidden" />
+          <button type="button" id="clear-all-items-btn"
+            class="tactile-key px-3 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-300 font-mono text-xs font-extrabold cursor-pointer">
+            Clear All
+          </button>
+          <a href="./index.html" id="save-open-register-btn"
+            class="tactile-key px-4 py-2 rounded-xl bg-[#0c1a15] hover:bg-slate-800 text-emerald-300 border border-emerald-700 font-mono text-xs sm:text-sm font-extrabold uppercase tracking-wide inline-flex items-center gap-1.5">
+            <span>Save &amp; Open Register (./index.html)</span>
+            <span>&rarr;</span>
+          </a>
+        </div>
+      </div>
+
+      <!-- Search & Category Filter Row -->
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div class="flex-1 max-w-md">
+          <label for="catalog-search-input" class="sr-only">Search encoded items</label>
+          <input type="search" id="catalog-search-input" placeholder="Search by item name, SKU, or category..."
+            class="w-full rounded-xl bg-white border border-slate-300 px-3.5 py-2 text-sm font-medium text-slate-900 placeholder-slate-400 focus:outline-none focus:border-[#0f766e]" />
+        </div>
+
+        <div id="catalog-category-filters" class="flex flex-wrap items-center gap-1.5">
+          <!-- Populated dynamically -->
+        </div>
+      </div>
+
+      <!-- Responsive Catalog Table -->
+      <div class="rounded-xl bg-white border border-slate-300 overflow-hidden">
+        <div class="overflow-x-auto">
+          <table class="min-w-full divide-y divide-slate-200 text-left">
+            <thead class="bg-[#0c1a15] text-emerald-100 font-mono text-[11px] uppercase tracking-wider">
+              <tr>
+                <th scope="col" class="py-3 px-3.5 w-12">#</th>
+                <th scope="col" class="py-3 px-3.5">Item Name</th>
+                <th scope="col" class="py-3 px-3.5">SKU / Code</th>
+                <th scope="col" class="py-3 px-3.5">Category</th>
+                <th scope="col" class="py-3 px-3.5">Unit Price (<span class="active-curr-sym">₱</span>)</th>
+                <th scope="col" class="py-3 px-3.5 text-right">Actions</th>
+              </tr>
+            </thead>
+            <tbody id="catalog-table-body" class="divide-y divide-slate-100 text-sm">
+              <!-- Populated dynamically -->
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    (function () {
+      'use strict';
+
+      const STORAGE_KEY = 'pos_layer2_items_v1';
+
+      const SAMPLE_ITEMS = [
+        { id: 'smp-1', name: 'House Brewed Coffee', sku: 'COF-01', category: 'Beverages', price: 95.00, currency: '₱' },
+        { id: 'smp-2', name: 'Spanish Latte', sku: 'COF-02', category: 'Beverages', price: 145.00, currency: '₱' },
+        { id: 'smp-3', name: 'Iced Matcha Latte', sku: 'BEV-03', category: 'Beverages', price: 155.00, currency: '₱' },
+        { id: 'smp-4', name: 'Butter Croissant', sku: 'BKR-01', category: 'Bakery', price: 115.00, currency: '₱' },
+        { id: 'smp-5', name: 'Sourdough Country Loaf', sku: 'BKR-02', category: 'Bakery', price: 210.00, currency: '₱' },
+        { id: 'smp-6', name: 'Tuna Melt Panini', sku: 'FOD-01', category: 'Food', price: 185.00, currency: '₱' },
+        { id: 'smp-7', name: 'Roasted Bean Bag (250g)', sku: 'RET-01', category: 'Retail', price: 420.00, currency: '₱' },
+        { id: 'smp-8', name: 'Extra Espresso Shot', sku: 'ADD-01', category: 'Add-ons', price: 40.00, currency: '₱' }
+      ];
+
+      let state = {
+        currency: '₱',
+        search: '',
+        category: 'ALL',
+        items: []
+      };
+
+      let toastTimer = null;
+
+      const dom = {
+        toastBanner: document.getElementById('toast-banner'),
+        toastMessage: document.getElementById('toast-message'),
+        toastCloseBtn: document.getElementById('toast-close-btn'),
+        registerReadyPill: document.getElementById('register-ready-pill'),
+        currencySelect: document.getElementById('currency-select'),
+        singleEncodeForm: document.getElementById('single-encode-form'),
+        itemNameInput: document.getElementById('item-name-input'),
+        itemPriceInput: document.getElementById('item-price-input'),
+        itemSkuInput: document.getElementById('item-sku-input'),
+        itemCategoryInput: document.getElementById('item-category-input'),
+        clearSingleFormBtn: document.getElementById('clear-single-form-btn'),
+        catalogValueSummary: document.getElementById('catalog-value-summary'),
+        bulkLinesTextarea: document.getElementById('bulk-lines-textarea'),
+        insertBulkExampleBtn: document.getElementById('insert-bulk-example-btn'),
+        bulkPreviewCount: document.getElementById('bulk-preview-count'),
+        bulkPreviewList: document.getElementById('bulk-preview-list'),
+        bulkAppendBtn: document.getElementById('bulk-append-btn'),
+        bulkReplaceBtn: document.getElementById('bulk-replace-btn'),
+        catalogCountBadge: document.getElementById('catalog-count-badge'),
+        catalogSearchInput: document.getElementById('catalog-search-input'),
+        catalogCategoryFilters: document.getElementById('catalog-category-filters'),
+        catalogTableBody: document.getElementById('catalog-table-body'),
+        loadSampleItemsBtn: document.getElementById('load-sample-items-btn'),
+        exportJsonBtn: document.getElementById('export-json-btn'),
+        importJsonTriggerBtn: document.getElementById('import-json-trigger-btn'),
+        importJsonFileInput: document.getElementById('import-json-file-input'),
+        clearAllItemsBtn: document.getElementById('clear-all-items-btn'),
+        saveOpenRegisterBtn: document.getElementById('save-open-register-btn')
+      };
+
+      function showToast(msg) {
+        dom.toastMessage.textContent = msg;
+        dom.toastBanner.classList.remove('opacity-0', 'translate-y-2');
+        dom.toastBanner.classList.add('opacity-100', 'translate-y-0');
+        if (toastTimer) clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => {
+          dom.toastBanner.classList.remove('opacity-100', 'translate-y-0');
+          dom.toastBanner.classList.add('opacity-0', 'translate-y-2');
+        }, 2600);
+      }
+
+      function escapeHtml(value) {
+        return String(value == null ? '' : value)
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;')
+          .replace(/'/g, '&#39;');
+      }
+
+      function generateId() {
+        return 'l2-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 6);
+      }
+
+      function formatMoney(amount, sym) {
+        const num = Number.isFinite(Number(amount)) ? Number(amount) : 0;
+        const symbol = sym || state.currency || '₱';
+        return symbol + num.toLocaleString('en-US', {
+          minimumFractionDigits: 2,
+          maximumFractionDigits: 2
+        });
+      }
+
+      function normalizeItem(raw, fallbackIdx) {
+        const name = String(raw && raw.name ? raw.name : '').trim();
+        const rawPrice = raw ? Number(raw.price) : NaN;
+        const price = Number.isFinite(rawPrice) && rawPrice >= 0 ? rawPrice : 0;
+        const sku = String(raw && raw.sku ? raw.sku : '').trim() || ('ITM-' + String(fallbackIdx + 1).padStart(2, '0'));
+        const category = String(raw && raw.category ? raw.category : '').trim() || 'General';
+        const currency = raw && typeof raw.currency === 'string' && raw.currency.trim() ? raw.currency.trim() : state.currency;
+        const id = raw && typeof raw.id === 'string' && raw.id.trim() ? raw.id.trim() : generateId();
+        return { id, name, sku, category, price, currency };
+      }
+
+      function loadFromStorage() {
+        try {
+          const raw = localStorage.getItem(STORAGE_KEY);
+          if (!raw) {
+            state.items = SAMPLE_ITEMS.map((item, idx) => normalizeItem({ ...item, id: generateId() }, idx));
+            persistToStorage(false);
+            return;
+          }
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed)) {
+            state.items = parsed
+              .map((item, idx) => normalizeItem(item, idx))
+              .filter((item) => item.name.length > 0);
+            if (state.items.length > 0 && state.items[0].currency) {
+              state.currency = state.items[0].currency;
+            }
+          } else if (parsed && typeof parsed === 'object') {
+            if (typeof parsed.currency === 'string' && parsed.currency.trim()) {
+              state.currency = parsed.currency.trim();
+            }
+            const list = Array.isArray(parsed.items) ? parsed.items : [];
+            state.items = list
+              .map((item, idx) => normalizeItem(item, idx))
+              .filter((item) => item.name.length > 0);
+          }
+        } catch (err) {
+          state.items = SAMPLE_ITEMS.map((item, idx) => normalizeItem({ ...item, id: generateId() }, idx));
+          persistToStorage(false);
+          showToast('STORAGE RESET TO SAMPLE ITEMS');
+        }
+      }
+
+      function persistToStorage(notify) {
+        try {
+          const normalized = state.items.map((item, idx) =>
+            normalizeItem({ ...item, currency: state.currency }, idx)
+          );
+          state.items = normalized;
+          // Store array of items cleanly under STORAGE_KEY while preserving compatibility
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(normalized));
+          if (notify) {
+            showToast('SAVED ' + normalized.length + ' ITEM(S) TO REGISTER');
+          }
+        } catch (err) {
+          showToast('UNABLE TO WRITE TO LOCALSTORAGE');
+        }
+      }
+
+      function parseBulkText(rawText) {
+        const lines = String(rawText || '')
+          .split(/\r?\n/)
+          .map((l) => l.trim())
+          .filter(Boolean);
+
+        const results = [];
+        lines.forEach((line, index) => {
+          let name = '';
+          let price = NaN;
+          let category = 'General';
+          let sku = '';
+
+          if (line.includes(',')) {
+            const parts = line.split(',').map((p) => p.trim());
+            if (parts.length >= 4) {
+              name = parts[0];
+              category = parts[1] || 'General';
+              price = parseFloat(parts[2].replace(/[^0-9.-]/g, ''));
+              sku = parts[3];
+            } else if (parts.length === 3) {
+              name = parts[0];
+              const p1Num = parseFloat(parts[1].replace(/[^0-9.-]/g, ''));
+              const p2Num = parseFloat(parts[2].replace(/[^0-9.-]/g, ''));
+              if (!Number.isNaN(p1Num) && Number.isNaN(p2Num)) {
+                price = p1Num;
+                sku = parts[2];
+              } else {
+                category = parts[1] || 'General';
+                price = p2Num;
+              }
+            } else if (parts.length === 2) {
+              name = parts[0];
+              price = parseFloat(parts[1].replace(/[^0-9.-]/g, ''));
+            }
+          } else {
+            const dashMatch = line.match(/^(.+?)\s+[-–—]\s*[₱$€]?\s*([0-9]+(?:\.[0-9]+)?)$/);
+            if (dashMatch) {
+              name = dashMatch[1].trim();
+              price = parseFloat(dashMatch[2]);
+            }
+          }
+
+          if (name && Number.isFinite(price) && price >= 0) {
+            results.push({
+              id: generateId(),
+              name,
+              price,
+              category: category || 'General',
+              sku: sku || ('BULK-' + String(state.items.length + results.length + 1).padStart(2, '0')),
+              currency: state.currency,
+              lineIndex: index + 1
+            });
+          }
+        });
+
+        return results;
+      }
+
+      function renderBulkPreview() {
+        const parsed = parseBulkText(dom.bulkLinesTextarea.value);
+        dom.bulkPreviewCount.textContent = parsed.length + ' valid item(s)';
+
+        if (parsed.length === 0) {
+          dom.bulkPreviewList.className = 'max-h-28 overflow-y-auto space-y-1 font-mono text-xs text-slate-400 tabular-nums';
+          dom.bulkPreviewList.textContent = 'Paste lines above to preview parsed items before importing.';
+          return;
+        }
+
+        dom.bulkPreviewList.className = 'max-h-28 overflow-y-auto space-y-1 font-mono text-xs text-slate-800 tabular-nums';
+        dom.bulkPreviewList.innerHTML = parsed
+          .map((item) => `
+            <div class="flex items-center justify-between gap-2 py-1 px-2 rounded bg-[#f4f6f2] border border-slate-200">
+              <span class="font-bold truncate">${escapeHtml(item.name)} <span class="text-slate-400 font-normal">[${escapeHtml(item.category)}]</span></span>
+              <span class="font-extrabold text-[#0f766e] shrink-0">${formatMoney(item.price, state.currency)}</span>
+            </div>
+          `)
+          .join('');
+      }
+
+      function renderCurrencySymbols() {
+        dom.currencySelect.value = state.currency;
+        document.querySelectorAll('.active-curr-sym').forEach((el) => {
+          el.textContent = state.currency;
+        });
+      }
+
+      function renderStatusAndSummary() {
+        const count = state.items.length;
+        dom.registerReadyPill.textContent = count + (count === 1 ? ' ITEM READY FOR REGISTER' : ' ITEMS READY FOR REGISTER');
+        dom.catalogCountBadge.textContent = String(count);
+
+        const totalSum = state.items.reduce((acc, item) => acc + (Number(item.price) || 0), 0);
+        dom.catalogValueSummary.textContent = 'UNIT PRICE SUM: ' + formatMoney(totalSum, state.currency);
+      }
+
+      function renderCategoryFilters() {
+        const categories = Array.from(
+          new Set(state.items.map((i) => i.category).filter(Boolean))
+        );
+        if (state.category !== 'ALL' && !categories.includes(state.category)) {
+          state.category = 'ALL';
+        }
+        const options = ['ALL', ...categories];
+        dom.catalogCategoryFilters.innerHTML = options
+          .map((cat) => {
+            const active = state.category === cat;
+            const label = cat === 'ALL' ? 'ALL ITEMS' : cat.toUpperCase();
+            return `
+              <button type="button" data-filter-cat="${escapeHtml(cat)}"
+                class="tactile-key px-3 py-1.5 rounded-lg font-mono text-xs font-extrabold cursor-pointer ${
+                  active
+                    ? 'bg-slate-900 text-emerald-300 border border-slate-900'
+                    : 'bg-white text-slate-700 border border-slate-300 hover:bg-slate-100'
+                }">
+                ${escapeHtml(label)}
+              </button>
+            `;
+          })
+          .join('');
+      }
+
+      function renderCatalogTable() {
+        const q = (state.search || '').trim().toLowerCase();
+        const filtered = state.items.filter((item) => {
+          const matchesCat = state.category === 'ALL' || item.category === state.category;
+          if (!matchesCat) return false;
+          if (!q) return true;
+          return (
+            item.name.toLowerCase().includes(q) ||
+            item.sku.toLowerCase().includes(q) ||
+            item.category.toLowerCase().includes(q)
+          );
+        });
+
+        if (filtered.length === 0) {
+          dom.catalogTableBody.innerHTML = `
+            <tr>
+              <td colspan="6" class="py-10 px-4 text-center font-mono text-xs text-slate-500">
+                ${
+                  state.items.length === 0
+                    ? 'NO ITEMS ENCODED YET. ADD AN ITEM ABOVE, USE BULK QUICK-LOAD, OR CLICK "LOAD SAMPLE ITEMS".'
+                    : 'NO ENCODED ITEMS MATCH YOUR CURRENT SEARCH OR CATEGORY FILTER.'
+                }
+              </td>
+            </tr>
+          `;
+          return;
+        }
+
+        dom.catalogTableBody.innerHTML = filtered
+          .map((item, idx) => `
+            <tr class="hover:bg-[#f4f6f2]/70 transition-colors">
+              <td class="py-3 px-3.5 font-mono text-xs text-slate-400 tabular-nums">${idx + 1}</td>
+              <td class="py-3 px-3.5">
+                <input type="text" value="${escapeHtml(item.name)}"
+                  aria-label="Edit item name for ${escapeHtml(item.name)}"
+                  data-inline-name="${escapeHtml(item.id)}"
+                  class="w-full min-w-[160px] rounded-lg bg-[#f4f6f2] focus:bg-white border border-slate-300 px-2.5 py-1.5 text-sm font-bold text-slate-950 focus:outline-none focus:border-[#0f766e]" />
+              </td>
+              <td class="py-3 px-3.5">
+                <input type="text" value="${escapeHtml(item.sku)}"
+                  aria-label="Edit SKU for ${escapeHtml(item.name)}"
+                  data-inline-sku="${escapeHtml(item.id)}"
+                  class="w-28 rounded-lg bg-[#f4f6f2] focus:bg-white border border-slate-300 px-2.5 py-1.5 font-mono text-xs font-semibold text-slate-700 focus:outline-none focus:border-[#0f766e]" />
+              </td>
+              <td class="py-3 px-3.5">
+                <input type="text" value="${escapeHtml(item.category)}"
+                  aria-label="Edit category for ${escapeHtml(item.name)}"
+                  data-inline-cat="${escapeHtml(item.id)}"
+                  class="w-32 rounded-lg bg-[#f4f6f2] focus:bg-white border border-slate-300 px-2.5 py-1.5 text-xs font-bold text-slate-800 focus:outline-none focus:border-[#0f766e]" />
+              </td>
+              <td class="py-3 px-3.5">
+                <input type="number" min="0" step="0.01" value="${Number(item.price || 0).toFixed(2)}"
+                  aria-label="Edit unit price for ${escapeHtml(item.name)}"
+                  data-inline-price="${escapeHtml(item.id)}"
+                  class="w-28 rounded-lg bg-[#f4f6f2] focus:bg-white border border-slate-300 px-2.5 py-1.5 font-mono text-sm font-extrabold text-slate-950 tabular-nums focus:outline-none focus:border-[#0f766e]" />
+              </td>
+              <td class="py-3 px-3.5 text-right whitespace-nowrap space-x-1.5">
+                <button type="button" data-dup-id="${escapeHtml(item.id)}"
+                  class="tactile-key px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-300 font-mono text-xs font-bold cursor-pointer">
+                  Duplicate
+                </button>
+                <button type="button" data-del-id="${escapeHtml(item.id)}"
+                  class="tactile-key px-2.5 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-300 font-mono text-xs font-extrabold cursor-pointer">
+                  Delete
+                </button>
+              </td>
+            </tr>
+          `)
+          .join('');
+      }
+
+      function renderAll() {
+        renderCurrencySymbols();
+        renderStatusAndSummary();
+        renderCategoryFilters();
+        renderCatalogTable();
+        renderBulkPreview();
+      }
+
+      function bindEvents() {
+        dom.toastCloseBtn.addEventListener('click', () => {
+          dom.toastBanner.classList.remove('opacity-100', 'translate-y-0');
+          dom.toastBanner.classList.add('opacity-0', 'translate-y-2');
+        });
+
+        dom.currencySelect.addEventListener('change', (e) => {
+          state.currency = e.target.value || '₱';
+          persistToStorage(false);
+          renderAll();
+          showToast('CURRENCY SET TO ' + state.currency);
+        });
+
+        dom.singleEncodeForm.addEventListener('submit', (e) => {
+          e.preventDefault();
+          const name = dom.itemNameInput.value.trim();
+          const price = parseFloat(dom.itemPriceInput.value);
+          const sku = dom.itemSkuInput.value.trim();
+          const category = dom.itemCategoryInput.value.trim() || 'General';
+
+          if (!name) {
+            showToast('PLEASE ENTER AN ITEM NAME');
+            dom.itemNameInput.focus();
+            return;
+          }
+          if (!Number.isFinite(price) || price < 0) {
+            showToast('PLEASE ENTER A VALID UNIT PRICE');
+            dom.itemPriceInput.focus();
+            return;
+          }
+
+          const newItem = normalizeItem(
+            {
+              id: generateId(),
+              name,
+              price,
+              sku: sku || ('ITM-' + String(state.items.length + 1).padStart(2, '0')),
+              category,
+              currency: state.currency
+            },
+            state.items.length
+          );
+
+          state.items.push(newItem);
+          persistToStorage(false);
+          renderAll();
+
+          dom.itemNameInput.value = '';
+          dom.itemPriceInput.value = '';
+          dom.itemSkuInput.value = '';
+          dom.itemNameInput.focus();
+          showToast('ENCODED: ' + newItem.name.toUpperCase() + ' (' + formatMoney(newItem.price) + ')');
+        });
+
+        dom.clearSingleFormBtn.addEventListener('click', () => {
+          dom.singleEncodeForm.reset();
+          renderCurrencySymbols();
+          dom.itemNameInput.focus();
+        });
+
+        // Bulk Quick-Load events
+        dom.bulkLinesTextarea.addEventListener('input', renderBulkPreview);
+
+        dom.insertBulkExampleBtn.addEventListener('click', () => {
+          dom.bulkLinesTextarea.value = [
+            'Americano, 110.00',
+            'Cinnamon Brioche - 125.00',
+            'Cold Brew Bottle, Beverages, 150.00, BEV-12',
+            'Chocolate Chip Cookie, 65.00'
+          ].join('\n');
+          renderBulkPreview();
+        });
+
+        dom.bulkAppendBtn.addEventListener('click', () => {
+          const parsed = parseBulkText(dom.bulkLinesTextarea.value);
+          if (parsed.length === 0) {
+            showToast('NO VALID LINES TO APPEND');
+            return;
+          }
+          parsed.forEach((p, idx) => {
+            state.items.push(normalizeItem(p, state.items.length + idx));
+          });
+          persistToStorage(false);
+          dom.bulkLinesTextarea.value = '';
+          renderAll();
+          showToast('APPENDED ' + parsed.length + ' ITEM(S) TO CATALOG');
+        });
+
+        dom.bulkReplaceBtn.addEventListener('click', () => {
+          const parsed = parseBulkText(dom.bulkLinesTextarea.value);
+          if (parsed.length === 0) {
+            showToast('NO VALID LINES TO IMPORT');
+            return;
+          }
+          state.items = parsed.map((p, idx) => normalizeItem(p, idx));
+          state.category = 'ALL';
+          persistToStorage(false);
+          dom.bulkLinesTextarea.value = '';
+          renderAll();
+          showToast('REPLACED CATALOG WITH ' + parsed.length + ' ITEM(S)');
+        });
+
+        // Catalog Search & Category Filter
+        dom.catalogSearchInput.addEventListener('input', (e) => {
+          state.search = e.target.value;
+          renderCatalogTable();
+        });
+
+        dom.catalogCategoryFilters.addEventListener('click', (e) => {
+          const btn = e.target.closest('[data-filter-cat]');
+          if (!btn) return;
+          state.category = btn.getAttribute('data-filter-cat') || 'ALL';
+          renderCategoryFilters();
+          renderCatalogTable();
+        });
+
+        // Inline Name, SKU, Category, Price Edits
+        dom.catalogTableBody.addEventListener('change', (e) => {
+          const nameInput = e.target.closest('[data-inline-name]');
+          if (nameInput) {
+            const id = nameInput.getAttribute('data-inline-name');
+            const item = state.items.find((i) => i.id === id);
+            const nextName = nameInput.value.trim();
+            if (!item || !nextName) {
+              renderCatalogTable();
+              showToast('ITEM NAME CANNOT BE EMPTY');
+              return;
+            }
+            item.name = nextName;
+            persistToStorage(false);
+            renderStatusAndSummary();
+            showToast('UPDATED NAME: ' + nextName.toUpperCase());
+            return;
+          }
+
+          const skuInput = e.target.closest('[data-inline-sku]');
+          if (skuInput) {
+            const id = skuInput.getAttribute('data-inline-sku');
+            const item = state.items.find((i) => i.id === id);
+            if (!item) return;
+            item.sku = skuInput.value.trim() || item.sku;
+            persistToStorage(false);
+            showToast('UPDATED SKU');
+            return;
+          }
+
+          const catInput = e.target.closest('[data-inline-cat]');
+          if (catInput) {
+            const id = catInput.getAttribute('data-inline-cat');
+            const item = state.items.find((i) => i.id === id);
+            if (!item) return;
+            item.category = catInput.value.trim() || 'General';
+            persistToStorage(false);
+            renderCategoryFilters();
+            showToast('UPDATED CATEGORY');
+            return;
+          }
+
+          const priceInput = e.target.closest('[data-inline-price]');
+          if (priceInput) {
+            const id = priceInput.getAttribute('data-inline-price');
+            const item = state.items.find((i) => i.id === id);
+            const nextPrice = parseFloat(priceInput.value);
+            if (!item || !Number.isFinite(nextPrice) || nextPrice < 0) {
+              renderCatalogTable();
+              showToast('ENTER VALID NON-NEGATIVE PRICE');
+              return;
+            }
+            item.price = nextPrice;
+            priceInput.value = nextPrice.toFixed(2);
+            persistToStorage(false);
+            renderStatusAndSummary();
+            showToast('UPDATED PRICE FOR ' + item.name.toUpperCase());
+          }
+        });
+
+        // Duplicate & Delete Row Actions
+        dom.catalogTableBody.addEventListener('click', (e) => {
+          const dupBtn = e.target.closest('[data-dup-id]');
+          if (dupBtn) {
+            const id = dupBtn.getAttribute('data-dup-id');
+            const source = state.items.find((i) => i.id === id);
+            if (!source) return;
+            const copy = normalizeItem(
+              {
+                ...source,
+                id: generateId(),
+                name: source.name + ' (Copy)'
+              },
+              state.items.length
+            );
+            state.items.push(copy);
+            persistToStorage(false);
+            renderAll();
+            showToast('DUPLICATED: ' + source.name.toUpperCase());
+            return;
+          }
+
+          const delBtn = e.target.closest('[data-del-id]');
+          if (delBtn) {
+            const id = delBtn.getAttribute('data-del-id');
+            const target = state.items.find((i) => i.id === id);
+            state.items = state.items.filter((i) => i.id !== id);
+            persistToStorage(false);
+            renderAll();
+            showToast('DELETED: ' + (target ? target.name.toUpperCase() : 'ITEM'));
+          }
+        });
+
+        // Sample Items, Export JSON, Import JSON, Clear All
+        dom.loadSampleItemsBtn.addEventListener('click', () => {
+          state.items = SAMPLE_ITEMS.map((item, idx) =>
+            normalizeItem({ ...item, id: generateId(), currency: state.currency }, idx)
+          );
+          state.category = 'ALL';
+          persistToStorage(false);
+          renderAll();
+          showToast('LOADED ' + state.items.length + ' SAMPLE ITEMS');
+        });
+
+        dom.exportJsonBtn.addEventListener('click', () => {
+          try {
+            const payload = JSON.stringify(state.items, null, 2);
+            const blob = new Blob([payload], { type: 'application/json' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = 'pos_layer2_items_v1.json';
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            URL.revokeObjectURL(url);
+            showToast('EXPORTED ' + state.items.length + ' ITEM(S) TO JSON');
+          } catch (err) {
+            showToast('EXPORT FAILED');
+          }
+        });
+
+        dom.importJsonTriggerBtn.addEventListener('click', () => {
+          dom.importJsonFileInput.value = '';
+          dom.importJsonFileInput.click();
+        });
+
+        dom.importJsonFileInput.addEventListener('change', (e) => {
+          const file = e.target.files && e.target.files[0];
+          if (!file) return;
+          const reader = new FileReader();
+          reader.onload = function (evt) {
+            try {
+              const text = String(evt.target && evt.target.result ? evt.target.result : '');
+              const parsed = JSON.parse(text);
+              const rawList = Array.isArray(parsed)
+                ? parsed
+                : (parsed && Array.isArray(parsed.items) ? parsed.items : null);
+
+              if (!rawList) {
+                showToast('INVALID JSON FORMAT (EXPECTED ITEM ARRAY)');
+                return;
+              }
+
+              const imported = rawList
+                .map((item, idx) => normalizeItem({ ...item, id: generateId() }, idx))
+                .filter((item) => item.name.length > 0);
+
+              if (imported.length === 0) {
+                showToast('NO VALID ITEMS FOUND IN JSON');
+                return;
+              }
+
+              state.items = imported;
+              state.category = 'ALL';
+              persistToStorage(false);
+              renderAll();
+              showToast('IMPORTED ' + imported.length + ' ITEM(S) FROM JSON');
+            } catch (err) {
+              showToast('FAILED TO PARSE JSON FILE');
+            }
+          };
+          reader.readAsText(file);
+        });
+
+        dom.clearAllItemsBtn.addEventListener('click', () => {
+          if (state.items.length === 0) {
+            showToast('CATALOG IS ALREADY EMPTY');
+            return;
+          }
+          state.items = [];
+          state.category = 'ALL';
+          persistToStorage(false);
+          renderAll();
+          showToast('CLEARED ALL ITEMS FROM CATALOG');
+        });
+
+        dom.saveOpenRegisterBtn.addEventListener('click', () => {
+          persistToStorage(false);
+        });
+
+        // Cross-tab sync when another tab updates pos_layer2_items_v1
+        window.addEventListener('storage', (e) => {
+          if (e.key === STORAGE_KEY) {
+            loadFromStorage();
+            renderAll();
+            showToast('SYNCED CATALOG FROM STORAGE');
+          }
+        });
+      }
+
+      loadFromStorage();
+      renderAll();
+      bindEvents();
+    })();
+  </script>
+</body>
+</html>
