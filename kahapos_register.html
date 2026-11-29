@@ -1,0 +1,2221 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>KahaPOS — Cash Register &amp; Layer 2 Item Encoder</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600;700;800&display=swap" rel="stylesheet" />
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'system-ui', '-apple-system', 'sans-serif'],
+            mono: ['JetBrains Mono', 'ui-monospace', 'SFMono-Regular', 'monospace'],
+          },
+          colors: {
+            terminal: '#e8ebe6',
+            chassis: '#f6f7f4',
+            vfd: '#0d1b16',
+            vfdgreen: '#34d399',
+            keyteal: '#0f766e',
+            keyamber: '#b45309',
+            keyvoid: '#b91c1c',
+          }
+        }
+      }
+    };
+  </script>
+  <style>
+    /* Tactile physical cash register key feel */
+    .reg-key {
+      transition: transform 80ms ease, box-shadow 80ms ease, background-color 120ms ease;
+      box-shadow: 0 3px 0 rgba(15, 23, 42, 0.16);
+    }
+    .reg-key:hover {
+      filter: brightness(0.985);
+    }
+    .reg-key:active {
+      transform: translateY(2px);
+      box-shadow: 0 1px 0 rgba(15, 23, 42, 0.16);
+    }
+    .reg-key-dark {
+      box-shadow: 0 3px 0 rgba(0, 0, 0, 0.45);
+    }
+    .reg-key-dark:active {
+      transform: translateY(2px);
+      box-shadow: 0 1px 0 rgba(0, 0, 0, 0.45);
+    }
+    /* Crisp receipt paper perforation */
+    .receipt-zig {
+      background-image: linear-gradient(135deg, #ffffff 50%, transparent 50%),
+                        linear-gradient(225deg, #ffffff 50%, transparent 50%);
+      background-position: bottom left;
+      background-size: 14px 14px;
+      background-repeat: repeat-x;
+    }
+    .tabular-nums {
+      font-variant-numeric: tabular-nums;
+    }
+  </style>
+</head>
+<body class="bg-[#e8ebe6] text-slate-900 font-sans antialiased min-h-screen flex flex-col">
+
+  <!-- Toast Status Message (No alert()) -->
+  <div id="toast-bar" class="fixed bottom-4 left-1/2 -translate-x-1/2 z-50 pointer-events-none opacity-0 translate-y-2 transition-all duration-200 max-w-md w-[92%]">
+    <div class="pointer-events-auto rounded-xl bg-[#0d1b16] text-emerald-300 border border-emerald-700/60 px-4 py-2.5 shadow-2xl flex items-center justify-between gap-3 font-mono text-xs sm:text-sm">
+      <span id="toast-text" class="truncate font-semibold">READY</span>
+      <button type="button" id="toast-dismiss" class="text-emerald-100/70 hover:text-white px-1.5 py-0.5 rounded cursor-pointer">✕</button>
+    </div>
+  </div>
+
+  <!-- TOP REGISTER HEADER BAR -->
+  <header class="bg-[#0d1b16] text-white border-b-2 border-emerald-900/70 sticky top-0 z-30">
+    <div class="max-w-[1440px] mx-auto px-3 sm:px-5 h-14 sm:h-16 flex items-center justify-between gap-2">
+      <!-- Brand & Terminal ID -->
+      <div class="flex items-center gap-2.5 min-w-0">
+        <div class="w-9 h-9 rounded-lg bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 flex items-center justify-center font-mono font-extrabold text-base shrink-0">
+          ₱
+        </div>
+        <div class="min-w-0">
+          <div class="flex items-center gap-2">
+            <span class="font-extrabold tracking-tight text-base sm:text-lg text-white truncate">KahaPOS</span>
+            <span class="hidden sm:inline-block font-mono text-[11px] px-2 py-0.5 rounded bg-emerald-950 text-emerald-300 border border-emerald-700/50">
+              REG-01
+            </span>
+          </div>
+          <p class="font-mono text-[11px] text-emerald-200/70 truncate">
+            <span id="header-catalog-count">0</span> ENCODED ITEMS • <span id="header-ticket-no">TKT-0001</span>
+          </p>
+        </div>
+      </div>
+
+      <!-- Primary View Switcher: LIVE REGISTER vs ENCODE ITEMS (LAYER 2) -->
+      <div class="flex items-center gap-1.5 sm:gap-2">
+        <button type="button" id="tab-register-btn"
+          class="reg-key reg-key-dark px-3.5 sm:px-5 py-2 rounded-lg font-mono text-xs sm:text-sm font-extrabold bg-emerald-500 text-slate-950 border border-emerald-300 cursor-pointer">
+          REGISTER
+        </button>
+        <button type="button" id="tab-encoder-btn"
+          class="reg-key reg-key-dark px-3.5 sm:px-5 py-2 rounded-lg font-mono text-xs sm:text-sm font-bold bg-amber-400 text-slate-950 border border-amber-200 flex items-center gap-1.5 cursor-pointer">
+          <span>SECOND LAYER: ITEM LOADER</span>
+          <span id="encoder-badge-count" class="px-1.5 py-0.2 rounded bg-slate-950 text-amber-300 text-[11px] tabular-nums">0</span>
+        </button>
+        <button type="button" id="reset-demo-btn"
+          class="reg-key reg-key-dark px-2.5 sm:px-3 py-2 rounded-lg font-mono text-xs font-bold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-600 cursor-pointer"
+          title="Reset demo catalog, active ticket, and completed sales">
+          RESET DEMO
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- ===================================================================== -->
+  <!-- VIEW 1: PRIMARY CASH REGISTER TERMINAL (DEFAULT LANDING VIEW)           -->
+  <!-- ===================================================================== -->
+  <main id="view-register" class="flex-1 max-w-[1440px] w-full mx-auto p-3 sm:p-5 grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+
+    <!-- LEFT / CENTER ZONE (8 COLS): VFD DISPLAY + BIG ITEM KEYS + MANUAL / KEYPAD DECK -->
+    <section class="lg:col-span-8 space-y-4">
+
+      <!-- Vacuum Fluorescent Display (VFD) Strip -->
+      <div class="rounded-2xl bg-[#0d1b16] border-2 border-slate-800 px-4 py-3 text-white shadow-lg flex flex-wrap items-center justify-between gap-3">
+        <div class="min-w-0 flex-1">
+          <div class="font-mono text-[11px] uppercase tracking-wider text-emerald-400/80 flex items-center gap-2">
+            <span>VFD DISPLAY</span>
+            <span id="vfd-status" class="px-1.5 py-0.5 rounded bg-emerald-950 text-emerald-300 border border-emerald-800">READY</span>
+          </div>
+          <p id="vfd-primary-line" class="font-mono text-base sm:text-xl font-bold text-emerald-300 truncate mt-0.5 tabular-nums">
+            TAP AN ITEM KEY TO RING SALE
+          </p>
+        </div>
+        <div class="text-right shrink-0">
+          <p class="font-mono text-[11px] uppercase text-emerald-200/70">TICKET TOTAL</p>
+          <p id="vfd-total-amount" class="font-mono text-2xl sm:text-3xl font-extrabold text-white tabular-nums">₱0.00</p>
+        </div>
+      </div>
+
+      <!-- ITEM KEYPAD DECK (Encoded Items from Layer 2) -->
+      <div class="rounded-2xl bg-[#f6f7f4] border-2 border-slate-300 p-3.5 sm:p-4 shadow-sm space-y-3">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2 border-b border-slate-200">
+          <div class="flex items-center gap-2">
+            <h1 class="font-mono text-xs sm:text-sm font-extrabold uppercase tracking-wider text-slate-900">
+              Item Keys <span class="text-slate-500 font-semibold">(Layer 2 Catalog)</span>
+            </h1>
+          </div>
+
+          <div class="flex items-center gap-2">
+            <input type="search" id="register-search" placeholder="Filter item key..."
+              class="w-40 sm:w-52 rounded-lg bg-white border border-slate-300 px-3 py-1.5 font-mono text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-[#0f766e]" />
+            <button type="button" id="quick-open-encoder-btn"
+              class="reg-key px-3 py-1.5 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-950 border border-amber-400 font-mono text-xs font-bold cursor-pointer">
+              + Encode / Edit
+            </button>
+          </div>
+        </div>
+
+        <!-- Category Filter Keys -->
+        <div id="register-category-keys" class="flex flex-wrap gap-1.5">
+          <!-- Populated dynamically -->
+        </div>
+
+        <!-- Big Tactile Item Buttons Grid -->
+        <div id="register-item-grid" class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2.5 sm:gap-3 pt-1">
+          <!-- Populated dynamically -->
+        </div>
+      </div>
+
+      <!-- BOTTOM REGISTER DECK: OPEN / MANUAL PRICE ENTRY + TACTILE NUMERIC KEYPAD -->
+      <div class="grid grid-cols-1 md:grid-cols-12 gap-4">
+
+        <!-- Open / Manual Item Price Entry -->
+        <div class="md:col-span-7 rounded-2xl bg-[#f6f7f4] border-2 border-slate-300 p-3.5 sm:p-4 shadow-sm flex flex-col justify-between space-y-3">
+          <div>
+            <div class="flex items-center justify-between gap-2 mb-2">
+              <h2 class="font-mono text-xs sm:text-sm font-extrabold uppercase tracking-wider text-slate-900">
+                Manual / Open Price Entry
+              </h2>
+              <span class="font-mono text-[11px] font-bold px-2 py-0.5 rounded bg-amber-100 text-amber-900 border border-amber-300">
+                OPEN PRICE
+              </span>
+            </div>
+            <p class="text-xs text-slate-600 mb-3">
+              Ring an uncataloged item or custom price directly into the active ticket. You can also override any item's price on the receipt tape.
+            </p>
+
+            <form id="manual-entry-form" class="space-y-2.5">
+              <div class="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
+                <div class="sm:col-span-6">
+                  <label for="manual-item-name" class="block font-mono text-[11px] font-bold uppercase text-slate-700 mb-1">
+                    Item Label
+                  </label>
+                  <input type="text" id="manual-item-name" placeholder="Manual Item"
+                    class="w-full rounded-lg bg-white border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-[#0f766e]" />
+                </div>
+                <div class="sm:col-span-3">
+                  <label for="manual-item-price" class="block font-mono text-[11px] font-bold uppercase text-slate-700 mb-1">
+                    Price (<span class="curr-sym">₱</span>) *
+                  </label>
+                  <input type="number" id="manual-item-price" step="0.01" min="0" placeholder="0.00" required
+                    class="w-full rounded-lg bg-white border border-slate-300 px-2.5 py-2 font-mono text-sm font-bold text-slate-900 tabular-nums focus:outline-none focus:ring-2 focus:ring-[#0f766e]" />
+                </div>
+                <div class="sm:col-span-3">
+                  <label for="manual-item-qty" class="block font-mono text-[11px] font-bold uppercase text-slate-700 mb-1">
+                    Qty
+                  </label>
+                  <input type="number" id="manual-item-qty" step="1" min="1" value="1"
+                    class="w-full rounded-lg bg-white border border-slate-300 px-2.5 py-2 font-mono text-sm font-bold text-slate-900 tabular-nums focus:outline-none focus:ring-2 focus:ring-[#0f766e]" />
+                </div>
+              </div>
+
+              <div class="flex flex-wrap items-center gap-2 pt-1">
+                <button type="submit"
+                  class="reg-key flex-1 min-w-[140px] py-2.5 px-4 rounded-xl bg-[#0f766e] hover:bg-[#115e59] text-white font-mono text-xs sm:text-sm font-extrabold uppercase tracking-wide cursor-pointer">
+                  + Add Manual Price
+                </button>
+                <button type="button" id="manual-to-selected-btn"
+                  class="reg-key py-2.5 px-3 rounded-xl bg-amber-100 hover:bg-amber-200 text-amber-950 border border-amber-400 font-mono text-xs font-bold cursor-pointer"
+                  title="Apply entered price as manual override to the last/selected cart line">
+                  Override Selected
+                </button>
+              </div>
+            </form>
+          </div>
+
+          <div class="pt-2 border-t border-slate-200 flex items-center justify-between text-[11px] font-mono text-slate-500">
+            <span>TARGET: <strong id="selected-line-label" class="text-slate-800">NONE</strong></span>
+            <span>TIP: TAP NUMPAD TO FILL PRICE</span>
+          </div>
+        </div>
+
+        <!-- Tactile Cash Register Numeric Keypad -->
+        <div class="md:col-span-5 rounded-2xl bg-[#1e293b] border-2 border-slate-900 p-3.5 sm:p-4 text-white shadow-lg">
+          <div class="flex items-center justify-between mb-2.5">
+            <span class="font-mono text-xs font-extrabold uppercase tracking-wider text-slate-300">NUM PAD</span>
+            <span id="keypad-buffer-readout" class="font-mono text-xs font-bold px-2 py-0.5 rounded bg-slate-950 text-emerald-400 tabular-nums">
+              0.00
+            </span>
+          </div>
+
+          <div id="register-numpad" class="grid grid-cols-4 gap-2 font-mono font-extrabold text-sm sm:text-base tabular-nums">
+            <button type="button" data-num="7" class="reg-key reg-key-dark py-2.5 rounded-lg bg-slate-700 hover:bg-slate-600 text-white cursor-pointer">7</button>
+            <button type="button" data-num="8" class="reg-key reg-key-dark py-2.5 rounded-lg bg-slate-700 hover:bg-slate-600 text-white cursor-pointer">8</button>
+            <button type="button" data-num="9" class="reg-key reg-key-dark py-2.5 rounded-lg bg-slate-700 hover:bg-slate-600 text-white cursor-pointer">9</button>
+            <button type="button" data-num="CLR" class="reg-key reg-key-dark py-2.5 rounded-lg bg-rose-700 hover:bg-rose-600 text-white text-xs cursor-pointer">CLR</button>
+
+            <button type="button" data-num="4" class="reg-key reg-key-dark py-2.5 rounded-lg bg-slate-700 hover:bg-slate-600 text-white cursor-pointer">4</button>
+            <button type="button" data-num="5" class="reg-key reg-key-dark py-2.5 rounded-lg bg-slate-700 hover:bg-slate-600 text-white cursor-pointer">5</button>
+            <button type="button" data-num="6" class="reg-key reg-key-dark py-2.5 rounded-lg bg-slate-700 hover:bg-slate-600 text-white cursor-pointer">6</button>
+            <button type="button" data-num="BKSP" class="reg-key reg-key-dark py-2.5 rounded-lg bg-slate-600 hover:bg-slate-500 text-amber-200 text-xs cursor-pointer">⌫</button>
+
+            <button type="button" data-num="1" class="reg-key reg-key-dark py-2.5 rounded-lg bg-slate-700 hover:bg-slate-600 text-white cursor-pointer">1</button>
+            <button type="button" data-num="2" class="reg-key reg-key-dark py-2.5 rounded-lg bg-slate-700 hover:bg-slate-600 text-white cursor-pointer">2</button>
+            <button type="button" data-num="3" class="reg-key reg-key-dark py-2.5 rounded-lg bg-slate-700 hover:bg-slate-600 text-white cursor-pointer">3</button>
+            <button type="button" data-num="SET_OVERRIDE" class="reg-key reg-key-dark py-2.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-[11px] leading-tight cursor-pointer">SET<br/>PRICE</button>
+
+            <button type="button" data-num="0" class="reg-key reg-key-dark py-2.5 rounded-lg bg-slate-700 hover:bg-slate-600 text-white cursor-pointer">0</button>
+            <button type="button" data-num="00" class="reg-key reg-key-dark py-2.5 rounded-lg bg-slate-700 hover:bg-slate-600 text-white cursor-pointer">00</button>
+            <button type="button" data-num="." class="reg-key reg-key-dark py-2.5 rounded-lg bg-slate-700 hover:bg-slate-600 text-white cursor-pointer">.</button>
+            <button type="button" data-num="ADD_MANUAL" class="reg-key reg-key-dark py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] leading-tight cursor-pointer">RING<br/>OPEN</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- RIGHT ZONE (4 COLS): RECEIPT TAPE / SALE SUMMARY + TENDER + RECENT RECEIPTS -->
+    <aside class="lg:col-span-4 space-y-4">
+
+      <!-- Receipt-Style Sale Summary Card -->
+      <div class="rounded-2xl bg-white border-2 border-slate-300 shadow-lg overflow-hidden">
+        <!-- Receipt Header -->
+        <div class="bg-[#0d1b16] text-white px-4 py-3 text-center border-b border-dashed border-slate-600">
+          <p class="font-mono text-xs font-extrabold tracking-widest uppercase text-emerald-400">KAHAPOS SALE SUMMARY</p>
+          <p class="font-mono text-[11px] text-slate-300 mt-0.5 tabular-nums">
+            <span id="receipt-ticket-id">TKT-0001</span> • <span id="receipt-timestamp">--:--</span>
+          </p>
+        </div>
+
+        <!-- Active Ticket Lines -->
+        <div class="p-3.5 sm:p-4 space-y-2 max-h-[340px] overflow-y-auto bg-white" id="receipt-lines-container">
+          <!-- Populated dynamically -->
+        </div>
+
+        <!-- Totals & Cash Tender Block -->
+        <div class="px-4 py-3.5 bg-[#f6f7f4] border-t-2 border-dashed border-slate-300 space-y-2.5 font-mono text-xs sm:text-sm tabular-nums">
+          <div class="flex items-center justify-between text-slate-600">
+            <span>ITEMS (<span id="summary-item-count">0</span>)</span>
+            <span id="summary-subtotal" class="font-bold text-slate-900">₱0.00</span>
+          </div>
+
+          <div class="flex items-center justify-between text-slate-600">
+            <label class="inline-flex items-center gap-1.5 cursor-pointer select-none">
+              <input type="checkbox" id="summary-tax-toggle" class="rounded border-slate-400 text-[#0f766e] focus:ring-[#0f766e]" />
+              <span>TAX / VAT (<span id="summary-tax-rate">12</span>%)</span>
+            </label>
+            <span id="summary-tax-amount" class="font-semibold text-slate-800">₱0.00</span>
+          </div>
+
+          <div class="flex items-center justify-between text-slate-600">
+            <span>DISCOUNT (<span class="curr-sym">₱</span>)</span>
+            <input type="number" id="summary-discount-input" min="0" step="0.01" value="0.00"
+              class="w-24 rounded-md bg-white border border-slate-300 px-2 py-0.5 text-right font-mono text-xs font-bold text-rose-700 focus:outline-none focus:ring-2 focus:ring-[#0f766e]" />
+          </div>
+
+          <div class="pt-2 border-t border-slate-300 flex items-baseline justify-between text-base sm:text-lg font-extrabold text-slate-950">
+            <span>TOTAL DUE</span>
+            <span id="summary-grand-total" class="text-xl sm:text-2xl text-[#0f766e]">₱0.00</span>
+          </div>
+
+          <!-- Cash Tendered & Change -->
+          <div class="pt-2 border-t border-slate-200 space-y-2">
+            <div class="flex items-center justify-between gap-2">
+              <label for="cash-tendered-input" class="font-bold text-slate-800">CASH TENDERED</label>
+              <input type="number" id="cash-tendered-input" min="0" step="0.01" placeholder="0.00"
+                class="w-28 rounded-lg bg-white border-2 border-slate-300 px-2.5 py-1 text-right font-mono text-sm font-extrabold text-slate-950 focus:outline-none focus:ring-2 focus:ring-[#0f766e]" />
+            </div>
+
+            <!-- Quick Cash Buttons -->
+            <div class="grid grid-cols-4 gap-1.5" id="quick-cash-row">
+              <button type="button" data-cash="EXACT" class="reg-key py-1.5 rounded-lg bg-slate-200 hover:bg-slate-300 text-slate-900 text-[11px] font-extrabold cursor-pointer">EXACT</button>
+              <button type="button" data-cash="100" class="reg-key py-1.5 rounded-lg bg-white hover:bg-slate-100 text-slate-900 border border-slate-300 text-[11px] font-bold cursor-pointer">+100</button>
+              <button type="button" data-cash="500" class="reg-key py-1.5 rounded-lg bg-white hover:bg-slate-100 text-slate-900 border border-slate-300 text-[11px] font-bold cursor-pointer">+500</button>
+              <button type="button" data-cash="1000" class="reg-key py-1.5 rounded-lg bg-white hover:bg-slate-100 text-slate-900 border border-slate-300 text-[11px] font-bold cursor-pointer">+1000</button>
+            </div>
+
+            <div class="flex items-center justify-between pt-1">
+              <span class="font-bold text-slate-700">CHANGE DUE</span>
+              <span id="summary-change-due" class="font-mono text-base font-extrabold text-emerald-700">₱0.00</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Primary Action Keys: COMPLETE SALE / NEW TICKET + VOID TICKET -->
+        <div class="p-3.5 sm:p-4 bg-white border-t border-slate-200 space-y-2">
+          <button type="button" id="complete-sale-btn"
+            class="reg-key w-full py-3.5 px-4 rounded-xl bg-[#0f766e] hover:bg-[#115e59] text-white font-mono text-sm sm:text-base font-extrabold uppercase tracking-wider shadow-md cursor-pointer">
+            Complete Sale
+          </button>
+
+          <div class="grid grid-cols-3 gap-2">
+            <button type="button" id="void-ticket-btn"
+              class="reg-key py-2 px-2.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-300 font-mono text-xs font-extrabold uppercase cursor-pointer">
+              Void
+            </button>
+            <button type="button" id="copy-receipt-btn"
+              class="reg-key py-2 px-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-300 font-mono text-xs font-bold uppercase cursor-pointer">
+              Copy
+            </button>
+            <button type="button" id="print-summary-btn"
+              class="reg-key py-2 px-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-300 font-mono text-xs font-bold uppercase cursor-pointer">
+              Print
+            </button>
+          </div>
+        </div>
+
+        <div class="h-3.5 w-full receipt-zig bg-[#e8ebe6]"></div>
+      </div>
+
+      <!-- SALE SUMMARY & COMPLETED SALES LOG + END OF DAY EXPORT -->
+      <div class="rounded-2xl bg-[#f6f7f4] border-2 border-slate-300 p-3.5 sm:p-4 shadow-sm space-y-3">
+        <div class="flex items-center justify-between gap-2">
+          <div>
+            <h2 class="font-mono text-xs font-extrabold uppercase tracking-wider text-slate-900">
+              Sale Summary &amp; Log
+            </h2>
+            <p id="log-total-sales" class="font-mono text-xs font-extrabold text-[#0f766e] tabular-nums mt-0.5">
+              0 SALES • ₱0.00 GROSS
+            </p>
+          </div>
+          <div class="flex items-center gap-1.5">
+            <button type="button" id="copy-sale-summary-btn"
+              class="reg-key px-2.5 py-1.5 rounded-lg bg-white hover:bg-slate-100 text-slate-800 border border-slate-300 font-mono text-[11px] font-bold cursor-pointer">
+              Copy Summary
+            </button>
+            <button type="button" id="toggle-sales-log-btn"
+              class="reg-key px-2.5 py-1.5 rounded-lg bg-slate-200 hover:bg-slate-300 text-slate-900 font-mono text-[11px] font-bold cursor-pointer">
+              Hide
+            </button>
+          </div>
+        </div>
+
+        <!-- End of Day Sale Summary Generator (PNG + Google Sheets CSV) -->
+        <div class="rounded-xl bg-white border border-slate-200 p-3 space-y-2">
+          <div class="flex items-center justify-between gap-2">
+            <span class="font-mono text-[11px] font-extrabold uppercase tracking-wider text-slate-800">
+              End of Day Sale Summary
+            </span>
+            <span class="font-mono text-[10px] font-bold px-2 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200">
+              TOTAL + EXPORT
+            </span>
+          </div>
+          <p class="text-[11px] text-slate-500 leading-snug">
+            Includes total amount of sale, tickets, units, and line items. Export as a Google Sheets CSV or PNG summary image.
+          </p>
+          <div class="grid grid-cols-2 gap-2 pt-0.5">
+            <button type="button" id="eod-csv-btn"
+              class="reg-key py-2 px-2.5 rounded-lg bg-[#0f766e] hover:bg-[#115e59] text-white font-mono text-[11px] font-extrabold uppercase cursor-pointer">
+              EOD CSV (Sheets)
+            </button>
+            <button type="button" id="eod-png-btn"
+              class="reg-key py-2 px-2.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-emerald-300 font-mono text-[11px] font-extrabold uppercase cursor-pointer">
+              EOD PNG Image
+            </button>
+          </div>
+        </div>
+
+        <div id="recent-receipt-log" class="space-y-2 max-h-60 overflow-y-auto">
+          <!-- Populated dynamically -->
+        </div>
+      </div>
+    </aside>
+  </main>
+
+  <!-- ===================================================================== -->
+  <!-- VIEW 2: SECOND LAYER — ITEM LOADER & ENCODER (SWITCHABLE SEAMLESSLY)  -->
+  <!-- ===================================================================== -->
+  <section id="view-encoder" class="hidden flex-1 max-w-[1440px] w-full mx-auto p-3 sm:p-5 space-y-4">
+    <div class="rounded-2xl bg-[#f6f7f4] border-2 border-slate-300 p-4 sm:p-6 shadow-sm space-y-5">
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-200">
+        <div>
+          <span class="font-mono text-xs font-extrabold uppercase tracking-wider px-2.5 py-1 rounded bg-amber-100 text-amber-900 border border-amber-300">
+            SECOND LAYER: ITEM LOADER &amp; ENCODER
+          </span>
+          <h2 class="text-xl sm:text-2xl font-extrabold text-slate-950 mt-2">
+            Load All Items for Sale Into the Cash Register
+          </h2>
+          <p class="text-xs sm:text-sm text-slate-600 mt-0.5">
+            Encode items one by one, paste a bulk list/CSV, or load a quick starter set. Active items appear immediately on the cash register and persist in <code class="font-mono text-xs bg-white px-1.5 py-0.5 rounded border border-slate-300">localStorage</code>.
+          </p>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-2">
+          <button type="button" id="clear-all-catalog-btn"
+            class="reg-key px-3.5 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-300 font-mono text-xs font-bold cursor-pointer">
+            Clear All Items
+          </button>
+          <button type="button" id="back-to-register-btn"
+            class="reg-key px-4 py-2 rounded-xl bg-[#0f766e] hover:bg-[#115e59] text-white font-mono text-xs sm:text-sm font-extrabold cursor-pointer">
+            &lt;- Back to Register
+          </button>
+        </div>
+      </div>
+
+      <!-- Quick Starter Catalog Presets -->
+      <div class="bg-white p-4 rounded-xl border border-slate-200 flex flex-col md:flex-row md:items-center justify-between gap-3">
+        <div>
+          <h3 class="font-mono text-xs font-extrabold uppercase tracking-wider text-slate-800">
+            Quick Starter Catalog Presets
+          </h3>
+          <p class="text-xs text-slate-500 mt-0.5">
+            Load sample items for sale into the register with one click (replaces current loaded items).
+          </p>
+        </div>
+        <div class="flex flex-wrap gap-2">
+          <button type="button" data-preset="cafe"
+            class="reg-key px-3 py-2 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-950 border border-amber-300 font-mono text-xs font-extrabold cursor-pointer">
+            Load Café Preset
+          </button>
+          <button type="button" data-preset="bakery"
+            class="reg-key px-3 py-2 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-950 border border-amber-300 font-mono text-xs font-extrabold cursor-pointer">
+            Load Bakery Preset
+          </button>
+          <button type="button" data-preset="retail"
+            class="reg-key px-3 py-2 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-950 border border-amber-300 font-mono text-xs font-extrabold cursor-pointer">
+            Load Retail Preset
+          </button>
+        </div>
+      </div>
+
+      <!-- Single Item Encoder Form -->
+      <div class="bg-white p-4 rounded-xl border border-slate-200 space-y-3">
+        <div class="flex items-center justify-between">
+          <h3 class="font-mono text-xs font-extrabold uppercase tracking-wider text-slate-800">
+            Single Item Encoder
+          </h3>
+          <span class="font-mono text-[11px] text-slate-400">INSTANT REGISTER KEY</span>
+        </div>
+        <form id="encode-form" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 items-end">
+          <div class="sm:col-span-2 lg:col-span-4">
+            <label for="enc-name" class="block font-mono text-xs font-bold uppercase text-slate-700 mb-1">
+              Item Name *
+            </label>
+            <input type="text" id="enc-name" required placeholder="e.g., Caramel Macchiato"
+              class="w-full rounded-lg bg-[#f6f7f4] focus:bg-white border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#0f766e]" />
+          </div>
+
+          <div class="lg:col-span-2">
+            <label for="enc-sku" class="block font-mono text-xs font-bold uppercase text-slate-700 mb-1">
+              SKU / Code
+            </label>
+            <input type="text" id="enc-sku" placeholder="e.g., K-09"
+              class="w-full rounded-lg bg-[#f6f7f4] focus:bg-white border border-slate-300 px-3 py-2 font-mono text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#0f766e]" />
+          </div>
+
+          <div class="lg:col-span-2">
+            <label for="enc-category" class="block font-mono text-xs font-bold uppercase text-slate-700 mb-1">
+              Category *
+            </label>
+            <select id="enc-category"
+              class="w-full rounded-lg bg-[#f6f7f4] focus:bg-white border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#0f766e]">
+              <option value="Drinks">Drinks</option>
+              <option value="Food">Food</option>
+              <option value="Bakery">Bakery</option>
+              <option value="Retail">Retail</option>
+              <option value="Add-ons">Add-ons</option>
+            </select>
+          </div>
+
+          <div class="lg:col-span-2">
+            <label for="enc-price" class="block font-mono text-xs font-bold uppercase text-slate-700 mb-1">
+              Unit Price (<span class="curr-sym">₱</span>) *
+            </label>
+            <input type="number" id="enc-price" required min="0" step="0.01" placeholder="0.00"
+              class="w-full rounded-lg bg-[#f6f7f4] focus:bg-white border border-slate-300 px-3 py-2 font-mono text-sm font-bold text-slate-900 tabular-nums focus:outline-none focus:ring-2 focus:ring-[#0f766e]" />
+          </div>
+
+          <div class="sm:col-span-2 lg:col-span-2">
+            <button type="submit"
+              class="reg-key w-full py-2.5 px-4 rounded-xl bg-[#0f766e] hover:bg-[#115e59] text-white font-mono text-xs sm:text-sm font-extrabold uppercase cursor-pointer">
+              + Save Key
+            </button>
+          </div>
+        </form>
+      </div>
+
+      <!-- Bulk Load / Paste List Loader -->
+      <div class="bg-white p-4 rounded-xl border border-slate-200 space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 class="font-mono text-xs font-extrabold uppercase tracking-wider text-slate-800">
+              Bulk Load / Paste List Loader
+            </h3>
+            <p class="text-xs text-slate-500 mt-0.5">
+              One item per line: <code class="font-mono bg-slate-100 px-1 rounded">Item Name, 120.00</code>, <code class="font-mono bg-slate-100 px-1 rounded">Item Name - 85</code>, or <code class="font-mono bg-slate-100 px-1 rounded">Item Name, Drinks, 95, D-01</code>.
+            </p>
+          </div>
+          <button type="button" id="fill-sample-bulk-btn"
+            class="reg-key px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-mono text-[11px] font-bold cursor-pointer">
+            Sample Lines
+          </button>
+        </div>
+
+        <textarea id="bulk-paste-input" rows="4"
+          placeholder="Spanish Latte, Drinks, 145.00, D-10&#10;Tuna Sandwich - 165.00&#10;Almond Croissant, 125"
+          class="w-full rounded-lg bg-[#f6f7f4] focus:bg-white border border-slate-300 p-3 font-mono text-xs sm:text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#0f766e]"></textarea>
+
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div id="bulk-parse-preview" class="font-mono text-xs text-slate-600">
+            0 valid line(s) ready to load
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <button type="button" id="bulk-append-btn"
+              class="reg-key px-3.5 py-2 rounded-xl bg-amber-100 hover:bg-amber-200 text-amber-950 border border-amber-400 font-mono text-xs font-extrabold cursor-pointer">
+              Append to Register
+            </button>
+            <button type="button" id="bulk-replace-btn"
+              class="reg-key px-4 py-2 rounded-xl bg-[#0f766e] hover:bg-[#115e59] text-white font-mono text-xs font-extrabold cursor-pointer">
+              Load All Into Register (Replace)
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Encoded Items Table (Inline Name & Price Editing + Active Toggle + Duplicate + Delete) -->
+      <div class="bg-white rounded-xl border border-slate-200 overflow-hidden">
+        <div class="px-4 py-3 bg-slate-50 border-b border-slate-200 flex items-center justify-between font-mono text-xs">
+          <span class="font-bold text-slate-800">LOADED ITEMS FOR SALE (<span id="encoder-table-count">0</span>)</span>
+          <span class="text-slate-500">Edit name or price inline • Toggle active status</span>
+        </div>
+        <div class="overflow-x-auto">
+          <table class="min-w-full divide-y divide-slate-200 text-left">
+            <thead class="bg-[#f6f7f4] font-mono text-[11px] uppercase text-slate-600">
+              <tr>
+                <th class="py-3 px-4">Item Name</th>
+                <th class="py-3 px-4">Code</th>
+                <th class="py-3 px-4">Category</th>
+                <th class="py-3 px-4">Price (<span class="curr-sym">₱</span>)</th>
+                <th class="py-3 px-4">Key Status</th>
+                <th class="py-3 px-4 text-right">Actions</th>
+              </tr>
+            </thead>
+            <tbody id="encoder-table-body" class="divide-y divide-slate-100 text-sm">
+              <!-- Populated dynamically -->
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- RECEIPT DETAIL MODAL (When clicking a past receipt in the log) -->
+  <div id="receipt-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-950/60 p-4" role="dialog" aria-modal="true">
+    <div class="bg-white rounded-2xl border-2 border-slate-300 shadow-2xl max-w-md w-full overflow-hidden">
+      <div class="bg-[#0d1b16] text-white px-4 py-3 flex items-center justify-between font-mono">
+        <span id="modal-receipt-title" class="text-xs font-extrabold uppercase text-emerald-400">RECEIPT ARCHIVE</span>
+        <button type="button" id="close-receipt-modal" class="text-slate-300 hover:text-white px-2 py-0.5 rounded cursor-pointer">✕</button>
+      </div>
+      <div id="modal-receipt-body" class="p-4 font-mono text-xs space-y-2 max-h-[65vh] overflow-y-auto tabular-nums">
+        <!-- Populated dynamically -->
+      </div>
+      <div class="px-4 py-3 bg-[#f6f7f4] border-t border-slate-200 flex justify-end">
+        <button type="button" id="done-receipt-modal" class="reg-key px-4 py-2 rounded-lg bg-[#0f766e] text-white font-mono text-xs font-bold cursor-pointer">
+          CLOSE
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    (() => {
+      const STORAGE_KEY = 'kahapos_register_v1';
+
+      const PRESETS = {
+        cafe: [
+          { id: 'itm-1', name: 'House Coffee', sku: 'K-01', category: 'Drinks', price: 95.00, active: true },
+          { id: 'itm-2', name: 'Iced Latte', sku: 'K-02', category: 'Drinks', price: 135.00, active: true },
+          { id: 'itm-3', name: 'Matcha Latte', sku: 'K-03', category: 'Drinks', price: 155.00, active: true },
+          { id: 'itm-4', name: 'Butter Croissant', sku: 'K-04', category: 'Food', price: 110.00, active: true },
+          { id: 'itm-5', name: 'Ham & Cheese Melt', sku: 'K-05', category: 'Food', price: 185.00, active: true },
+          { id: 'itm-6', name: 'Bottled Water', sku: 'K-06', category: 'Drinks', price: 35.00, active: true },
+          { id: 'itm-7', name: 'Canvas Tote Bag', sku: 'K-07', category: 'Retail', price: 320.00, active: true },
+          { id: 'itm-8', name: 'Extra Shot', sku: 'K-08', category: 'Add-ons', price: 40.00, active: true }
+        ],
+        bakery: [
+          { id: 'bak-1', name: 'Sourdough Loaf', sku: 'B-01', category: 'Bakery', price: 210.00, active: true },
+          { id: 'bak-2', name: 'Cinnamon Roll', sku: 'B-02', category: 'Bakery', price: 125.00, active: true },
+          { id: 'bak-3', name: 'Pain au Chocolat', sku: 'B-03', category: 'Bakery', price: 130.00, active: true },
+          { id: 'bak-4', name: 'Focaccia Slice', sku: 'B-04', category: 'Food', price: 95.00, active: true },
+          { id: 'bak-5', name: 'Cold Brew', sku: 'B-05', category: 'Drinks', price: 140.00, active: true },
+          { id: 'bak-6', name: 'Pastry Box (6pc)', sku: 'B-06', category: 'Retail', price: 690.00, active: true }
+        ],
+        retail: [
+          { id: 'ret-1', name: 'Ceramic Mug', sku: 'R-01', category: 'Retail', price: 250.00, active: true },
+          { id: 'ret-2', name: 'A5 Dot Notebook', sku: 'R-02', category: 'Retail', price: 180.00, active: true },
+          { id: 'ret-3', name: 'Gel Pen Set', sku: 'R-03', category: 'Retail', price: 120.00, active: true },
+          { id: 'ret-4', name: 'Desk Tray', sku: 'R-04', category: 'Retail', price: 390.00, active: true },
+          { id: 'ret-5', name: 'Gift Wrapping', sku: 'R-05', category: 'Add-ons', price: 45.00, active: true }
+        ]
+      };
+
+      const STARTER_ITEMS = PRESETS.cafe;
+
+      function createDefaultState() {
+        return {
+          currency: '₱',
+          taxRate: 12,
+          applyTax: false,
+          discount: 0,
+          cashTendered: '',
+          ticketCounter: 1,
+          activeCategory: 'ALL',
+          searchQuery: '',
+          selectedLineId: null,
+          salesLogVisible: true,
+          catalog: STARTER_ITEMS.map((i) => ({ ...i })),
+          cart: [],
+          receipts: []
+        };
+      }
+
+      let state = createDefaultState();
+      let keypadBuffer = '';
+      let toastTimer = null;
+
+      const el = {
+        toastBar: document.getElementById('toast-bar'),
+        toastText: document.getElementById('toast-text'),
+        toastDismiss: document.getElementById('toast-dismiss'),
+        headerCatalogCount: document.getElementById('header-catalog-count'),
+        headerTicketNo: document.getElementById('header-ticket-no'),
+        encoderBadgeCount: document.getElementById('encoder-badge-count'),
+        tabRegisterBtn: document.getElementById('tab-register-btn'),
+        tabEncoderBtn: document.getElementById('tab-encoder-btn'),
+        resetDemoBtn: document.getElementById('reset-demo-btn'),
+        quickOpenEncoderBtn: document.getElementById('quick-open-encoder-btn'),
+        backToRegisterBtn: document.getElementById('back-to-register-btn'),
+        viewRegister: document.getElementById('view-register'),
+        viewEncoder: document.getElementById('view-encoder'),
+        vfdStatus: document.getElementById('vfd-status'),
+        vfdPrimaryLine: document.getElementById('vfd-primary-line'),
+        vfdTotalAmount: document.getElementById('vfd-total-amount'),
+        registerSearch: document.getElementById('register-search'),
+        registerCategoryKeys: document.getElementById('register-category-keys'),
+        registerItemGrid: document.getElementById('register-item-grid'),
+        manualEntryForm: document.getElementById('manual-entry-form'),
+        manualItemName: document.getElementById('manual-item-name'),
+        manualItemPrice: document.getElementById('manual-item-price'),
+        manualItemQty: document.getElementById('manual-item-qty'),
+        manualToSelectedBtn: document.getElementById('manual-to-selected-btn'),
+        selectedLineLabel: document.getElementById('selected-line-label'),
+        registerNumpad: document.getElementById('register-numpad'),
+        keypadBufferReadout: document.getElementById('keypad-buffer-readout'),
+        receiptTicketId: document.getElementById('receipt-ticket-id'),
+        receiptTimestamp: document.getElementById('receipt-timestamp'),
+        receiptLinesContainer: document.getElementById('receipt-lines-container'),
+        summaryItemCount: document.getElementById('summary-item-count'),
+        summarySubtotal: document.getElementById('summary-subtotal'),
+        summaryTaxToggle: document.getElementById('summary-tax-toggle'),
+        summaryTaxRate: document.getElementById('summary-tax-rate'),
+        summaryTaxAmount: document.getElementById('summary-tax-amount'),
+        summaryDiscountInput: document.getElementById('summary-discount-input'),
+        summaryGrandTotal: document.getElementById('summary-grand-total'),
+        cashTenderedInput: document.getElementById('cash-tendered-input'),
+        quickCashRow: document.getElementById('quick-cash-row'),
+        summaryChangeDue: document.getElementById('summary-change-due'),
+        completeSaleBtn: document.getElementById('complete-sale-btn'),
+        voidTicketBtn: document.getElementById('void-ticket-btn'),
+        copyReceiptBtn: document.getElementById('copy-receipt-btn'),
+        printSummaryBtn: document.getElementById('print-summary-btn'),
+        logTotalSales: document.getElementById('log-total-sales'),
+        copySaleSummaryBtn: document.getElementById('copy-sale-summary-btn'),
+        eodCsvBtn: document.getElementById('eod-csv-btn'),
+        eodPngBtn: document.getElementById('eod-png-btn'),
+        toggleSalesLogBtn: document.getElementById('toggle-sales-log-btn'),
+        recentReceiptLog: document.getElementById('recent-receipt-log'),
+        encodeForm: document.getElementById('encode-form'),
+        encName: document.getElementById('enc-name'),
+        encSku: document.getElementById('enc-sku'),
+        encCategory: document.getElementById('enc-category'),
+        encPrice: document.getElementById('enc-price'),
+        bulkPasteInput: document.getElementById('bulk-paste-input'),
+        bulkParsePreview: document.getElementById('bulk-parse-preview'),
+        fillSampleBulkBtn: document.getElementById('fill-sample-bulk-btn'),
+        bulkAppendBtn: document.getElementById('bulk-append-btn'),
+        bulkReplaceBtn: document.getElementById('bulk-replace-btn'),
+        clearAllCatalogBtn: document.getElementById('clear-all-catalog-btn'),
+        encoderTableCount: document.getElementById('encoder-table-count'),
+        encoderTableBody: document.getElementById('encoder-table-body'),
+        receiptModal: document.getElementById('receipt-modal'),
+        modalReceiptTitle: document.getElementById('modal-receipt-title'),
+        modalReceiptBody: document.getElementById('modal-receipt-body'),
+        closeReceiptModal: document.getElementById('close-receipt-modal'),
+        doneReceiptModal: document.getElementById('done-receipt-modal')
+      };
+
+      function showToast(msg) {
+        el.toastText.textContent = msg;
+        el.toastBar.classList.remove('opacity-0', 'translate-y-2');
+        el.toastBar.classList.add('opacity-100', 'translate-y-0');
+        if (toastTimer) clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => {
+          el.toastBar.classList.remove('opacity-100', 'translate-y-0');
+          el.toastBar.classList.add('opacity-0', 'translate-y-2');
+        }, 2600);
+      }
+
+      function escapeHtml(str) {
+        return String(str || '')
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;');
+      }
+
+      function fmtMoney(num) {
+        const val = Number.isFinite(num) ? num : 0;
+        const abs = Math.abs(val).toLocaleString('en-US', {
+          minimumFractionDigits: 2,
+          maximumFractionDigits: 2
+        });
+        return val < 0 ? `-${state.currency}${abs}` : `${state.currency}${abs}`;
+      }
+
+      function formatTicketNumber(n) {
+        return `TKT-${String(Math.max(1, n)).padStart(4, '0')}`;
+      }
+
+      function uid(prefix = 'id') {
+        return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`;
+      }
+
+      function loadState() {
+        try {
+          const raw = localStorage.getItem(STORAGE_KEY);
+          if (!raw) {
+            state = createDefaultState();
+            saveState();
+            return;
+          }
+          const parsed = JSON.parse(raw);
+          const def = createDefaultState();
+          const rawCatalog = Array.isArray(parsed.catalog) ? parsed.catalog : def.catalog;
+          state = {
+            ...def,
+            ...parsed,
+            catalog: rawCatalog.map((item) => ({
+              ...item,
+              active: item.active !== false
+            })),
+            cart: Array.isArray(parsed.cart) ? parsed.cart : [],
+            receipts: Array.isArray(parsed.receipts) ? parsed.receipts : []
+          };
+        } catch (err) {
+          state = createDefaultState();
+          saveState();
+        }
+      }
+
+      function saveState() {
+        try {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+        } catch (err) {
+          showToast('STORAGE FULL OR BLOCKED');
+        }
+      }
+
+      function switchView(viewName) {
+        const isEncoder = viewName === 'encoder';
+        el.viewEncoder.classList.toggle('hidden', !isEncoder);
+        el.viewRegister.classList.toggle('hidden', isEncoder);
+
+        if (isEncoder) {
+          el.tabEncoderBtn.className = 'reg-key reg-key-dark px-3.5 sm:px-5 py-2 rounded-lg font-mono text-xs sm:text-sm font-extrabold bg-amber-300 text-slate-950 border-2 border-white flex items-center gap-1.5 cursor-pointer';
+          el.tabRegisterBtn.className = 'reg-key reg-key-dark px-3.5 sm:px-5 py-2 rounded-lg font-mono text-xs sm:text-sm font-bold bg-slate-800 text-slate-200 border border-slate-600 cursor-pointer';
+          renderEncoderTable();
+        } else {
+          el.tabRegisterBtn.className = 'reg-key reg-key-dark px-3.5 sm:px-5 py-2 rounded-lg font-mono text-xs sm:text-sm font-extrabold bg-emerald-400 text-slate-950 border-2 border-white cursor-pointer';
+          el.tabEncoderBtn.className = 'reg-key reg-key-dark px-3.5 sm:px-5 py-2 rounded-lg font-mono text-xs sm:text-sm font-bold bg-amber-400 text-slate-950 border border-amber-200 flex items-center gap-1.5 cursor-pointer';
+          renderAll();
+        }
+      }
+
+      function computeTotals() {
+        const totalQty = state.cart.reduce((sum, line) => sum + (Number(line.qty) || 0), 0);
+        const subtotal = state.cart.reduce((sum, line) => sum + (Number(line.qty) || 0) * (Number(line.unitPrice) || 0), 0);
+        const discount = Math.max(0, Number(state.discount) || 0);
+        const discountedSubtotal = Math.max(0, subtotal - discount);
+        const tax = state.applyTax ? discountedSubtotal * ((Number(state.taxRate) || 0) / 100) : 0;
+        const grandTotal = discountedSubtotal + tax;
+        const tenderedNum = parseFloat(state.cashTendered);
+        const hasTendered = Number.isFinite(tenderedNum) && state.cashTendered !== '';
+        const changeDue = hasTendered ? tenderedNum - grandTotal : 0;
+
+        return { totalQty, subtotal, discount, tax, grandTotal, hasTendered, tenderedNum, changeDue };
+      }
+
+      function addCatalogItemToCart(itemId) {
+        const item = state.catalog.find((c) => c.id === itemId);
+        if (!item) return;
+
+        const existing = state.cart.find(
+          (line) => line.catalogId === item.id && !line.isManualPrice && !line.isOpenItem
+        );
+
+        if (existing) {
+          existing.qty += 1;
+          existing.unitPrice = Number(item.price) || 0;
+          state.selectedLineId = existing.lineId;
+        } else {
+          const newLine = {
+            lineId: uid('line'),
+            catalogId: item.id,
+            name: item.name,
+            sku: item.sku || '',
+            catalogPrice: Number(item.price) || 0,
+            unitPrice: Number(item.price) || 0,
+            qty: 1,
+            isManualPrice: false,
+            isOpenItem: false
+          };
+          state.cart.push(newLine);
+          state.selectedLineId = newLine.lineId;
+        }
+
+        saveState();
+        renderAll();
+        setVfd(item.name.toUpperCase(), `RANG ${fmtMoney(item.price)}`, 'ITEM RANG');
+      }
+
+      function addManualOpenItem(name, price, qty) {
+        const cleanPrice = Number(price);
+        const cleanQty = Math.max(1, Math.floor(Number(qty) || 1));
+        if (!Number.isFinite(cleanPrice) || cleanPrice < 0) {
+          showToast('ENTER VALID PRICE');
+          return;
+        }
+        const label = (name || '').trim() || `Manual Item #${state.cart.length + 1}`;
+        const line = {
+          lineId: uid('line'),
+          catalogId: null,
+          name: label,
+          sku: 'OPEN',
+          catalogPrice: cleanPrice,
+          unitPrice: cleanPrice,
+          qty: cleanQty,
+          isManualPrice: true,
+          isOpenItem: true
+        };
+        state.cart.push(line);
+        state.selectedLineId = line.lineId;
+        saveState();
+        renderAll();
+        setVfd(label.toUpperCase(), `${cleanQty} x ${fmtMoney(cleanPrice)}`, 'MANUAL PRICE');
+        showToast(`ADDED MANUAL ITEM: ${fmtMoney(cleanPrice)}`);
+      }
+
+      function overrideLinePrice(lineId, newPrice) {
+        const line = state.cart.find((l) => l.lineId === lineId);
+        if (!line) return;
+        const parsed = parseFloat(newPrice);
+        if (!Number.isFinite(parsed) || parsed < 0) {
+          showToast('INVALID PRICE');
+          renderReceiptLines();
+          return;
+        }
+        line.unitPrice = parsed;
+        line.isManualPrice = parsed !== Number(line.catalogPrice);
+        state.selectedLineId = line.lineId;
+        saveState();
+        renderAll();
+        setVfd(`${line.name.toUpperCase()} PRICE`, `OVERRIDE ${fmtMoney(parsed)}`, 'PRICE OVERRIDE');
+      }
+
+      function setVfd(primaryText, badgeText = 'READY', statusText = 'ACTIVE') {
+        const totals = computeTotals();
+        el.vfdPrimaryLine.textContent = primaryText;
+        el.vfdTotalAmount.textContent = fmtMoney(totals.grandTotal);
+        el.vfdStatus.textContent = statusText;
+        el.receiptTimestamp.textContent = `${badgeText} • ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
+      }
+
+      function getActiveCatalog() {
+        return state.catalog.filter((item) => item.active !== false);
+      }
+
+      function renderHeaderAndVfd() {
+        const ticketStr = formatTicketNumber(state.ticketCounter);
+        const totals = computeTotals();
+        const activeCount = getActiveCatalog().length;
+        el.headerCatalogCount.textContent = String(activeCount);
+        el.encoderBadgeCount.textContent = String(activeCount);
+        el.headerTicketNo.textContent = ticketStr;
+        el.receiptTicketId.textContent = ticketStr;
+        el.vfdTotalAmount.textContent = fmtMoney(totals.grandTotal);
+
+        if (state.cart.length === 0) {
+          el.vfdPrimaryLine.textContent = 'TAP AN ITEM KEY TO RING SALE';
+          el.vfdStatus.textContent = 'READY';
+        } else {
+          const activeLine = state.cart.find((l) => l.lineId === state.selectedLineId) || state.cart[state.cart.length - 1];
+          const lineExt = (activeLine.qty || 0) * (activeLine.unitPrice || 0);
+          el.vfdPrimaryLine.textContent = `${activeLine.name} (${activeLine.qty}x ${fmtMoney(activeLine.unitPrice)}) = ${fmtMoney(lineExt)}`;
+          el.vfdStatus.textContent = activeLine.isManualPrice ? 'MANUAL' : 'RINGING';
+        }
+
+        const targetLine = state.cart.find((l) => l.lineId === state.selectedLineId);
+        el.selectedLineLabel.textContent = targetLine ? targetLine.name.toUpperCase() : 'LAST / NEW LINE';
+      }
+
+      function renderCategoryKeys() {
+        const activeItems = getActiveCatalog();
+        const cats = ['ALL', ...Array.from(new Set(activeItems.map((i) => i.category).filter(Boolean)))];
+        el.registerCategoryKeys.innerHTML = cats
+          .map((cat) => {
+            const active = state.activeCategory === cat;
+            const label = cat === 'ALL' ? 'ALL KEYS' : cat.toUpperCase();
+            return `
+              <button type="button" data-reg-cat="${escapeHtml(cat)}"
+                class="reg-key px-3 py-1.5 rounded-lg font-mono text-xs font-extrabold cursor-pointer ${
+                  active
+                    ? 'bg-slate-900 text-emerald-300 border border-slate-900'
+                    : 'bg-white text-slate-700 border border-slate-300 hover:bg-slate-100'
+                }">
+                ${escapeHtml(label)}
+              </button>
+            `;
+          })
+          .join('');
+      }
+
+      function renderItemKeysGrid() {
+        const q = (state.searchQuery || '').trim().toLowerCase();
+        const activeItems = getActiveCatalog();
+        const filtered = activeItems.filter((item) => {
+          const matchCat = state.activeCategory === 'ALL' || item.category === state.activeCategory;
+          if (!matchCat) return false;
+          if (!q) return true;
+          return (
+            String(item.name || '').toLowerCase().includes(q) ||
+            String(item.sku || '').toLowerCase().includes(q)
+          );
+        });
+
+        if (filtered.length === 0) {
+          el.registerItemGrid.innerHTML = `
+            <div class="col-span-full py-10 text-center bg-white rounded-xl border border-dashed border-slate-300">
+              <p class="font-mono text-sm font-bold text-slate-700">NO MATCHING ITEM KEYS</p>
+              <button type="button" id="empty-grid-encode-btn"
+                class="reg-key mt-3 px-4 py-2 rounded-lg bg-amber-400 text-slate-950 font-mono text-xs font-extrabold cursor-pointer">
+                + ENCODE ITEM IN LAYER 2
+              </button>
+            </div>
+          `;
+          const btn = document.getElementById('empty-grid-encode-btn');
+          if (btn) btn.addEventListener('click', () => switchView('encoder'));
+          return;
+        }
+
+        el.registerItemGrid.innerHTML = filtered
+          .map((item) => `
+            <button type="button" data-item-key-id="${escapeHtml(item.id)}"
+              class="reg-key text-left rounded-xl bg-white hover:bg-emerald-50/60 border-2 border-slate-300 hover:border-[#0f766e] p-3 sm:p-3.5 flex flex-col justify-between min-h-[96px] sm:min-h-[106px] cursor-pointer">
+              <div class="flex items-start justify-between gap-1.5 w-full">
+                <span class="font-mono text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-100 text-slate-600">
+                  ${escapeHtml(item.sku || 'KEY')}
+                </span>
+                <span class="font-mono text-[10px] font-semibold text-slate-400 truncate">
+                  ${escapeHtml(item.category || '')}
+                </span>
+              </div>
+              <div class="my-1.5 font-bold text-sm sm:text-[15px] leading-snug text-slate-950 line-clamp-2">
+                ${escapeHtml(item.name)}
+              </div>
+              <div class="font-mono text-sm sm:text-base font-extrabold text-[#0f766e] tabular-nums">
+                ${fmtMoney(item.price)}
+              </div>
+            </button>
+          `)
+          .join('');
+      }
+
+      function renderReceiptLines() {
+        if (state.cart.length === 0) {
+          el.receiptLinesContainer.innerHTML = `
+            <div class="py-10 text-center font-mono text-xs text-slate-400 border border-dashed border-slate-200 rounded-xl">
+              TICKET IS EMPTY<br/>TAP AN ITEM KEY OR RING MANUAL PRICE
+            </div>
+          `;
+          return;
+        }
+
+        el.receiptLinesContainer.innerHTML = state.cart
+          .map((line, idx) => {
+            const isSelected = line.lineId === state.selectedLineId;
+            const lineTotal = (Number(line.qty) || 0) * (Number(line.unitPrice) || 0);
+            const manualTag = line.isManualPrice
+              ? `<span class="font-mono text-[10px] font-extrabold px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 border border-amber-300">MANUAL</span>`
+              : '';
+
+            return `
+              <div data-receipt-line="${escapeHtml(line.lineId)}"
+                class="rounded-xl p-2.5 border transition ${
+                  isSelected
+                    ? 'bg-emerald-50/70 border-[#0f766e]'
+                    : 'bg-[#f6f7f4]/70 border-slate-200 hover:border-slate-300'
+                }">
+                <div class="flex items-start justify-between gap-2">
+                  <div class="min-w-0">
+                    <div class="flex items-center gap-1.5 flex-wrap">
+                      <span class="font-mono text-xs text-slate-400">${idx + 1}.</span>
+                      <span class="font-bold text-sm text-slate-950 truncate">${escapeHtml(line.name)}</span>
+                      ${manualTag}
+                    </div>
+                  </div>
+                  <button type="button" data-remove-line="${escapeHtml(line.lineId)}"
+                    class="font-mono text-xs font-bold text-rose-600 hover:bg-rose-100 px-1.5 py-0.5 rounded cursor-pointer"
+                    title="Remove line">
+                    ✕
+                  </button>
+                </div>
+
+                <div class="mt-2 flex items-center justify-between gap-2 font-mono text-xs tabular-nums">
+                  <!-- Qty Controls -->
+                  <div class="inline-flex items-center gap-1 bg-white border border-slate-300 rounded-lg p-0.5">
+                    <button type="button" data-qty-dec="${escapeHtml(line.lineId)}"
+                      class="w-6 h-6 rounded bg-slate-100 hover:bg-slate-200 font-extrabold text-slate-800 cursor-pointer">-</button>
+                    <span class="px-2 font-extrabold text-slate-950">${line.qty}</span>
+                    <button type="button" data-qty-inc="${escapeHtml(line.lineId)}"
+                      class="w-6 h-6 rounded bg-slate-100 hover:bg-slate-200 font-extrabold text-slate-800 cursor-pointer">+</button>
+                  </div>
+
+                  <!-- Manual Price Override Input -->
+                  <div class="inline-flex items-center gap-1">
+                    <span class="text-slate-500">@${escapeHtml(state.currency)}</span>
+                    <input type="number" step="0.01" min="0" value="${Number(line.unitPrice || 0).toFixed(2)}"
+                      aria-label="Manual price for ${escapeHtml(line.name)}"
+                      data-line-price-input="${escapeHtml(line.lineId)}"
+                      class="w-20 rounded-md bg-white border border-slate-300 px-1.5 py-1 text-right font-mono text-xs font-extrabold text-slate-950 focus:outline-none focus:ring-2 focus:ring-[#b45309]" />
+                  </div>
+
+                  <!-- Line Extension -->
+                  <span class="font-extrabold text-slate-950 min-w-[66px] text-right">
+                    ${fmtMoney(lineTotal)}
+                  </span>
+                </div>
+              </div>
+            `;
+          })
+          .join('');
+      }
+
+      function renderSummaryAndTender() {
+        const totals = computeTotals();
+        el.summaryItemCount.textContent = String(totals.totalQty);
+        el.summarySubtotal.textContent = fmtMoney(totals.subtotal);
+        el.summaryTaxToggle.checked = Boolean(state.applyTax);
+        el.summaryTaxRate.textContent = String(state.taxRate);
+        el.summaryTaxAmount.textContent = fmtMoney(totals.tax);
+        el.summaryDiscountInput.value = Number(state.discount || 0).toFixed(2);
+        el.summaryGrandTotal.textContent = fmtMoney(totals.grandTotal);
+        el.cashTenderedInput.value = state.cashTendered;
+
+        if (!totals.hasTendered) {
+          el.summaryChangeDue.textContent = fmtMoney(0);
+          el.summaryChangeDue.className = 'font-mono text-base font-extrabold text-slate-500';
+        } else if (totals.changeDue < 0) {
+          el.summaryChangeDue.textContent = `SHORT ${fmtMoney(Math.abs(totals.changeDue))}`;
+          el.summaryChangeDue.className = 'font-mono text-sm font-extrabold text-rose-700';
+        } else {
+          el.summaryChangeDue.textContent = fmtMoney(totals.changeDue);
+          el.summaryChangeDue.className = 'font-mono text-base font-extrabold text-emerald-700';
+        }
+      }
+
+      function renderRecentReceiptLog() {
+        const totalRevenue = state.receipts.reduce((acc, r) => acc + (Number(r.total) || 0), 0);
+        el.logTotalSales.textContent = `${state.receipts.length} SALES • ${fmtMoney(totalRevenue)} GROSS`;
+        el.recentReceiptLog.classList.toggle('hidden', !state.salesLogVisible);
+        el.toggleSalesLogBtn.textContent = state.salesLogVisible ? 'Hide' : 'Show';
+
+        if (state.receipts.length === 0) {
+          el.recentReceiptLog.innerHTML = `
+            <p class="font-mono text-xs text-slate-400 text-center py-4 bg-white rounded-xl border border-slate-200">
+              NO COMPLETED SALES YET
+            </p>
+          `;
+          return;
+        }
+
+        el.recentReceiptLog.innerHTML = state.receipts
+          .slice(0, 12)
+          .map((rec) => `
+            <button type="button" data-open-receipt="${escapeHtml(rec.id)}"
+              class="w-full text-left rounded-xl bg-white hover:bg-emerald-50/50 border border-slate-200 hover:border-[#0f766e] p-2.5 flex items-center justify-between gap-2 font-mono text-xs cursor-pointer tabular-nums">
+              <div>
+                <span class="font-extrabold text-slate-900">${escapeHtml(rec.ticketNo)}</span>
+                <span class="text-slate-400 ml-1">${escapeHtml(rec.timeLabel)}</span>
+                <p class="text-[11px] text-slate-500 mt-0.5">${rec.itemCount} item(s)</p>
+              </div>
+              <span class="font-extrabold text-sm text-[#0f766e]">${fmtMoney(rec.total)}</span>
+            </button>
+          `)
+          .join('');
+      }
+
+      function parseBulkLines(rawText) {
+        const lines = String(rawText || '')
+          .split(/\r?\n/)
+          .map((l) => l.trim())
+          .filter(Boolean);
+
+        const parsed = [];
+        lines.forEach((line, idx) => {
+          let name = '';
+          let category = 'General';
+          let price = NaN;
+          let sku = '';
+
+          if (line.includes(',')) {
+            const parts = line.split(',').map((p) => p.trim());
+            if (parts.length >= 4) {
+              name = parts[0];
+              category = parts[1] || 'General';
+              price = parseFloat(parts[2].replace(/[^0-9.-]/g, ''));
+              sku = parts[3];
+            } else if (parts.length === 3) {
+              name = parts[0];
+              const secondAsNum = parseFloat(parts[1].replace(/[^0-9.-]/g, ''));
+              const thirdAsNum = parseFloat(parts[2].replace(/[^0-9.-]/g, ''));
+              if (!Number.isNaN(secondAsNum) && Number.isNaN(thirdAsNum)) {
+                price = secondAsNum;
+                sku = parts[2];
+              } else {
+                category = parts[1] || 'General';
+                price = thirdAsNum;
+              }
+            } else if (parts.length === 2) {
+              name = parts[0];
+              price = parseFloat(parts[1].replace(/[^0-9.-]/g, ''));
+            }
+          } else {
+            const dashMatch = line.match(/^(.+?)\s+[-–—]\s*₱?\s*([0-9]+(?:\.[0-9]+)?)$/);
+            if (dashMatch) {
+              name = dashMatch[1].trim();
+              price = parseFloat(dashMatch[2]);
+            }
+          }
+
+          if (name && Number.isFinite(price) && price >= 0) {
+            parsed.push({
+              id: uid('itm'),
+              name,
+              sku: sku || `K-${String(state.catalog.length + parsed.length + 1).padStart(2, '0')}`,
+              category: category || 'General',
+              price,
+              active: true,
+              lineNo: idx + 1
+            });
+          }
+        });
+
+        return parsed;
+      }
+
+      function updateBulkPreview() {
+        const items = parseBulkLines(el.bulkPasteInput.value);
+        if (items.length === 0) {
+          el.bulkParsePreview.textContent = '0 valid line(s) ready to load';
+          return;
+        }
+        el.bulkParsePreview.textContent = `${items.length} item(s) ready: ${items
+          .slice(0, 3)
+          .map((i) => `${i.name} (${fmtMoney(i.price)})`)
+          .join(', ')}${items.length > 3 ? '...' : ''}`;
+      }
+
+      function renderEncoderTable() {
+        el.encoderTableCount.textContent = String(state.catalog.length);
+        if (state.catalog.length === 0) {
+          el.encoderTableBody.innerHTML = `
+            <tr>
+              <td colspan="6" class="py-8 text-center font-mono text-xs text-slate-500">
+                NO ITEMS LOADED. USE THE ENCODER, BULK PASTE LOADER, OR STARTER PRESETS ABOVE.
+              </td>
+            </tr>
+          `;
+          return;
+        }
+
+        el.encoderTableBody.innerHTML = state.catalog
+          .map((item) => {
+            const isActive = item.active !== false;
+            return `
+            <tr class="${isActive ? '' : 'bg-slate-50/70 opacity-75'}">
+              <td class="py-3 px-4">
+                <input type="text" value="${escapeHtml(item.name)}"
+                  aria-label="Name for ${escapeHtml(item.name)}"
+                  data-enc-name-id="${escapeHtml(item.id)}"
+                  class="w-44 rounded-lg bg-[#f6f7f4] focus:bg-white border border-slate-300 px-2.5 py-1 text-sm font-bold text-slate-950 focus:outline-none focus:ring-2 focus:ring-[#0f766e]" />
+              </td>
+              <td class="py-3 px-4 font-mono text-xs text-slate-500">${escapeHtml(item.sku || '—')}</td>
+              <td class="py-3 px-4">
+                <span class="font-mono text-xs font-bold px-2 py-0.5 rounded bg-slate-100 text-slate-700">
+                  ${escapeHtml(item.category || 'General')}
+                </span>
+              </td>
+              <td class="py-3 px-4">
+                <input type="number" min="0" step="0.01" value="${Number(item.price || 0).toFixed(2)}"
+                  aria-label="Price for ${escapeHtml(item.name)}"
+                  data-enc-price-id="${escapeHtml(item.id)}"
+                  class="w-28 rounded-lg bg-[#f6f7f4] focus:bg-white border border-slate-300 px-2.5 py-1 font-mono text-sm font-bold text-slate-950 tabular-nums focus:outline-none focus:ring-2 focus:ring-[#0f766e]" />
+              </td>
+              <td class="py-3 px-4">
+                <button type="button" data-enc-toggle-id="${escapeHtml(item.id)}"
+                  class="px-2.5 py-1 rounded-lg font-mono text-xs font-bold cursor-pointer ${
+                    isActive
+                      ? 'bg-emerald-100 text-emerald-900 border border-emerald-300'
+                      : 'bg-slate-200 text-slate-600 border border-slate-300'
+                  }">
+                  ${isActive ? 'ACTIVE' : 'HIDDEN'}
+                </button>
+              </td>
+              <td class="py-3 px-4 text-right space-x-1.5 whitespace-nowrap">
+                <button type="button" data-enc-dup-id="${escapeHtml(item.id)}"
+                  class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 font-mono text-xs font-bold cursor-pointer">
+                  DUP
+                </button>
+                <button type="button" data-enc-del-id="${escapeHtml(item.id)}"
+                  class="px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 font-mono text-xs font-bold cursor-pointer">
+                  DELETE
+                </button>
+              </td>
+            </tr>
+          `;
+          })
+          .join('');
+      }
+
+      function renderAll() {
+        document.querySelectorAll('.curr-sym').forEach((node) => {
+          node.textContent = state.currency;
+        });
+        renderCategoryKeys();
+        renderItemKeysGrid();
+        renderReceiptLines();
+        renderSummaryAndTender();
+        renderRecentReceiptLog();
+        renderHeaderAndVfd();
+      }
+
+      function completeSaleAndNewTicket() {
+        if (state.cart.length === 0) {
+          showToast('ADD ITEMS BEFORE COMPLETING SALE');
+          return;
+        }
+
+        const totals = computeTotals();
+        const now = new Date();
+        const timeLabel = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+        const fullStamp = `${now.toLocaleDateString()} ${now.toLocaleTimeString()}`;
+        const ticketNo = formatTicketNumber(state.ticketCounter);
+
+        const receipt = {
+          id: uid('rec'),
+          ticketNo,
+          timeLabel,
+          fullStamp,
+          itemCount: totals.totalQty,
+          subtotal: totals.subtotal,
+          discount: totals.discount,
+          tax: totals.tax,
+          total: totals.grandTotal,
+          cashTendered: totals.hasTendered ? totals.tenderedNum : totals.grandTotal,
+          changeDue: totals.hasTendered ? Math.max(0, totals.changeDue) : 0,
+          lines: state.cart.map((l) => ({
+            name: l.name,
+            qty: l.qty,
+            unitPrice: l.unitPrice,
+            isManualPrice: Boolean(l.isManualPrice),
+            lineTotal: (Number(l.qty) || 0) * (Number(l.unitPrice) || 0)
+          }))
+        };
+
+        state.receipts.unshift(receipt);
+        state.ticketCounter += 1;
+        state.cart = [];
+        state.selectedLineId = null;
+        state.discount = 0;
+        state.cashTendered = '';
+        keypadBuffer = '';
+        el.keypadBufferReadout.textContent = '0.00';
+
+        saveState();
+        renderAll();
+        setVfd(`${ticketNo} COMPLETE`, `CHANGE: ${fmtMoney(receipt.changeDue)}`, 'SALE COMPLETE');
+        showToast(`${ticketNo} COMPLETED • ${fmtMoney(receipt.total)}`);
+      }
+
+      function voidCurrentTicket() {
+        if (state.cart.length === 0 && Number(state.discount) === 0 && state.cashTendered === '') {
+          showToast('TICKET ALREADY CLEAR');
+          return;
+        }
+        state.cart = [];
+        state.selectedLineId = null;
+        state.discount = 0;
+        state.cashTendered = '';
+        keypadBuffer = '';
+        el.keypadBufferReadout.textContent = '0.00';
+        saveState();
+        renderAll();
+        setVfd('TICKET VOIDED', 'TICKET CLEARED', 'VOIDED');
+        showToast('TICKET VOIDED');
+      }
+
+      function buildReceiptPlainText() {
+        const totals = computeTotals();
+        const ticketNo = formatTicketNumber(state.ticketCounter);
+        const lines = [
+          `KAHAPOS CASH REGISTER — ${ticketNo}`,
+          `Date: ${new Date().toLocaleString()}`,
+          '----------------------------------------'
+        ];
+        if (state.cart.length === 0) {
+          lines.push('(No items on active ticket)');
+        } else {
+          state.cart.forEach((l) => {
+            const ext = (Number(l.qty) || 0) * (Number(l.unitPrice) || 0);
+            const tag = l.isManualPrice ? ' [MANUAL]' : '';
+            lines.push(`${l.qty}x ${l.name}${tag} @ ${fmtMoney(l.unitPrice)} = ${fmtMoney(ext)}`);
+          });
+        }
+        lines.push('----------------------------------------');
+        lines.push(`Subtotal: ${fmtMoney(totals.subtotal)}`);
+        if (totals.discount > 0) lines.push(`Discount: -${fmtMoney(totals.discount)}`);
+        if (state.applyTax) lines.push(`Tax (${state.taxRate}%): ${fmtMoney(totals.tax)}`);
+        lines.push(`TOTAL DUE: ${fmtMoney(totals.grandTotal)}`);
+        if (totals.hasTendered) {
+          lines.push(`Cash Tendered: ${fmtMoney(totals.tenderedNum)}`);
+          lines.push(`Change Due: ${fmtMoney(Math.max(0, totals.changeDue))}`);
+        }
+        return lines.join('\n');
+      }
+
+      function buildFullSaleSummaryText() {
+        const gross = state.receipts.reduce((sum, r) => sum + (Number(r.total) || 0), 0);
+        const itemsSold = state.receipts.reduce((sum, r) => sum + (Number(r.itemCount) || 0), 0);
+        const lines = [
+          'KAHAPOS END OF DAY SALE SUMMARY',
+          `Generated: ${new Date().toLocaleString()}`,
+          `Completed Sales: ${state.receipts.length}`,
+          `Units Sold: ${itemsSold}`,
+          `TOTAL AMOUNT OF SALE: ${fmtMoney(gross)}`,
+          '----------------------------------------'
+        ];
+        if (state.receipts.length === 0) {
+          lines.push('No completed sales recorded.');
+        } else {
+          state.receipts.forEach((r) => {
+            lines.push(`${r.ticketNo} (${r.timeLabel}) — ${r.itemCount} unit(s) — ${fmtMoney(r.total)}`);
+          });
+        }
+        return lines.join('\n');
+      }
+
+      function getEodSummaryData() {
+        const now = new Date();
+        const dateStamp = now.toISOString().slice(0, 10);
+        const rows = [];
+        let totalAmountOfSale = 0;
+        let totalUnitsSold = 0;
+
+        state.receipts.forEach((rec) => {
+          const recTotal = Number(rec.total) || 0;
+          totalAmountOfSale += recTotal;
+          totalUnitsSold += Number(rec.itemCount) || 0;
+
+          if (Array.isArray(rec.lines) && rec.lines.length > 0) {
+            rec.lines.forEach((line) => {
+              const qty = Number(line.qty) || 0;
+              const unitPrice = Number(line.unitPrice) || 0;
+              const lineTotal = Number.isFinite(Number(line.lineTotal)) ? Number(line.lineTotal) : qty * unitPrice;
+              rows.push({
+                ticketNo: rec.ticketNo,
+                timestamp: rec.fullStamp || rec.timeLabel || '',
+                itemName: line.name || '',
+                pricingType: line.isManualPrice ? 'Manual / Override' : 'Catalog',
+                qty,
+                unitPrice,
+                lineTotal,
+                ticketTotal: recTotal
+              });
+            });
+          } else {
+            rows.push({
+              ticketNo: rec.ticketNo,
+              timestamp: rec.fullStamp || rec.timeLabel || '',
+              itemName: 'Ticket Sale',
+              pricingType: 'Catalog',
+              qty: Number(rec.itemCount) || 0,
+              unitPrice: recTotal,
+              lineTotal: recTotal,
+              ticketTotal: recTotal
+            });
+          }
+        });
+
+        return {
+          dateStamp,
+          generatedAt: now.toLocaleString(),
+          receiptCount: state.receipts.length,
+          totalUnitsSold,
+          totalAmountOfSale,
+          rows
+        };
+      }
+
+      function csvCell(val) {
+        const s = String(val ?? '');
+        const safe = /^[=+\-@\t\r]/.test(s) ? `'${s}` : s;
+        return `"${safe.replace(/"/g, '""')}"`;
+      }
+
+      function triggerDownload(blobOrDataUrl, filename, isDataUrl = false) {
+        const a = document.createElement('a');
+        if (isDataUrl) {
+          a.href = blobOrDataUrl;
+        } else {
+          const url = URL.createObjectURL(blobOrDataUrl);
+          a.href = url;
+          setTimeout(() => URL.revokeObjectURL(url), 1500);
+        }
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+      }
+
+      function generateEndOfDayCsv() {
+        const eod = getEodSummaryData();
+        const headers = [
+          'Report Date',
+          'Ticket No',
+          'Timestamp',
+          'Item Name',
+          'Pricing Type',
+          'Qty',
+          `Unit Price (${state.currency})`,
+          `Line Total (${state.currency})`,
+          `Ticket Total (${state.currency})`,
+          `Total Amount of Sale (${state.currency})`
+        ];
+
+        const csvLines = [headers.map(csvCell).join(',')];
+
+        if (eod.rows.length === 0) {
+          csvLines.push([
+            eod.dateStamp,
+            '',
+            eod.generatedAt,
+            'No completed sales yet',
+            '',
+            0,
+            '0.00',
+            '0.00',
+            '0.00',
+            eod.totalAmountOfSale.toFixed(2)
+          ].map(csvCell).join(','));
+        } else {
+          eod.rows.forEach((r) => {
+            csvLines.push([
+              eod.dateStamp,
+              r.ticketNo,
+              r.timestamp,
+              r.itemName,
+              r.pricingType,
+              r.qty,
+              r.unitPrice.toFixed(2),
+              r.lineTotal.toFixed(2),
+              r.ticketTotal.toFixed(2),
+              eod.totalAmountOfSale.toFixed(2)
+            ].map(csvCell).join(','));
+          });
+        }
+
+        csvLines.push('');
+        csvLines.push(['SUMMARY METRIC', 'VALUE'].map(csvCell).join(','));
+        csvLines.push(['Report Generated', eod.generatedAt].map(csvCell).join(','));
+        csvLines.push(['Completed Sales / Tickets', eod.receiptCount].map(csvCell).join(','));
+        csvLines.push(['Total Items / Units Sold', eod.totalUnitsSold].map(csvCell).join(','));
+        csvLines.push(['TOTAL AMOUNT OF SALE', eod.totalAmountOfSale.toFixed(2)].map(csvCell).join(','));
+
+        // UTF-8 BOM ensures Google Sheets and Excel parse currency symbols and UTF-8 cleanly
+        const csvContent = '\uFEFF' + csvLines.join('\r\n');
+        const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+        triggerDownload(blob, `kahapos-eod-summary-${eod.dateStamp}.csv`, false);
+        showToast(`EOD CSV READY • TOTAL ${fmtMoney(eod.totalAmountOfSale)}`);
+      }
+
+      function generateEndOfDayPng() {
+        const eod = getEodSummaryData();
+        const maxRows = 16;
+        const visibleRows = eod.rows.slice(0, maxRows);
+        const extraCount = Math.max(0, eod.rows.length - visibleRows.length);
+        const rowHeight = 34;
+        const tableStartY = 350;
+        const tableBodyHeight = Math.max(1, visibleRows.length + (extraCount > 0 ? 1 : 0)) * rowHeight;
+        const canvasHeight = Math.max(760, tableStartY + tableBodyHeight + 170);
+        const canvasWidth = 960;
+
+        const canvas = document.createElement('canvas');
+        canvas.width = canvasWidth;
+        canvas.height = canvasHeight;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          showToast('CANVAS NOT SUPPORTED');
+          return;
+        }
+
+        // Background
+        ctx.fillStyle = '#f6f7f4';
+        ctx.fillRect(0, 0, canvasWidth, canvasHeight);
+
+        // Header Banner
+        ctx.fillStyle = '#0d1b16';
+        ctx.beginPath();
+        ctx.roundRect(32, 28, canvasWidth - 64, 110, 16);
+        ctx.fill();
+
+        ctx.fillStyle = '#34d399';
+        ctx.font = 'bold 12px "JetBrains Mono", monospace';
+        ctx.fillText('KAHAPOS REGISTER • END OF DAY SALE SUMMARY', 56, 62);
+
+        ctx.fillStyle = '#ffffff';
+        ctx.font = 'bold 24px Inter, sans-serif';
+        ctx.fillText(`End of Day Report — ${eod.dateStamp}`, 56, 96);
+
+        ctx.fillStyle = '#cbd5e1';
+        ctx.font = '12px "JetBrains Mono", monospace';
+        ctx.fillText(`Generated: ${eod.generatedAt}`, 56, 120);
+
+        // KPI Cards
+        const cards = [
+          { label: 'TOTAL AMOUNT OF SALE', value: fmtMoney(eod.totalAmountOfSale), highlight: true },
+          { label: 'COMPLETED SALES', value: String(eod.receiptCount), highlight: false },
+          { label: 'TOTAL UNITS SOLD', value: String(eod.totalUnitsSold), highlight: false }
+        ];
+        const cardGap = 18;
+        const cardW = (canvasWidth - 64 - cardGap * 2) / 3;
+        cards.forEach((c, i) => {
+          const x = 32 + i * (cardW + cardGap);
+          const y = 158;
+          ctx.fillStyle = c.highlight ? '#ecfdf5' : '#ffffff';
+          ctx.strokeStyle = c.highlight ? '#10b981' : '#cbd5e1';
+          ctx.lineWidth = c.highlight ? 2.5 : 1.5;
+          ctx.beginPath();
+          ctx.roundRect(x, y, cardW, 96, 14);
+          ctx.fill();
+          ctx.stroke();
+
+          ctx.fillStyle = c.highlight ? '#047857' : '#64748b';
+          ctx.font = 'bold 11px "JetBrains Mono", monospace';
+          ctx.fillText(c.label, x + 18, y + 32);
+
+          ctx.fillStyle = c.highlight ? '#065f46' : '#0f172a';
+          ctx.font = 'bold 26px "JetBrains Mono", monospace';
+          ctx.fillText(c.value, x + 18, y + 70);
+        });
+
+        // Section Label
+        ctx.fillStyle = '#0f172a';
+        ctx.font = 'bold 13px "JetBrains Mono", monospace';
+        ctx.fillText('ITEMIZED SALES BREAKDOWN', 32, 290);
+
+        // Table Header
+        ctx.fillStyle = '#e2e8f0';
+        ctx.beginPath();
+        ctx.roundRect(32, 304, canvasWidth - 64, 38, 8);
+        ctx.fill();
+
+        ctx.fillStyle = '#1e293b';
+        ctx.font = 'bold 12px "JetBrains Mono", monospace';
+        ctx.fillText('TICKET', 48, 328);
+        ctx.fillText('ITEM', 155, 328);
+        ctx.fillText('TYPE', 515, 328);
+        ctx.textAlign = 'right';
+        ctx.fillText('QTY', 685, 328);
+        ctx.fillText('PRICE', 795, 328);
+        ctx.fillText('TOTAL', canvasWidth - 48, 328);
+        ctx.textAlign = 'left';
+
+        // Table Rows
+        let curY = tableStartY;
+        if (visibleRows.length === 0) {
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(32, curY - 18, canvasWidth - 64, rowHeight);
+          ctx.fillStyle = '#64748b';
+          ctx.font = '13px Inter, sans-serif';
+          ctx.fillText('No completed sales recorded yet today.', 48, curY + 4);
+          curY += rowHeight;
+        } else {
+          visibleRows.forEach((r, idx) => {
+            if (idx % 2 === 0) {
+              ctx.fillStyle = '#ffffff';
+              ctx.fillRect(32, curY - 18, canvasWidth - 64, rowHeight);
+            }
+            ctx.fillStyle = '#0f172a';
+            ctx.font = 'bold 12px "JetBrains Mono", monospace';
+            ctx.fillText(r.ticketNo, 48, curY + 4);
+
+            ctx.font = '600 13px Inter, sans-serif';
+            ctx.fillText(String(r.itemName).slice(0, 34), 155, curY + 4);
+
+            ctx.fillStyle = r.pricingType.includes('Manual') ? '#b45309' : '#475569';
+            ctx.font = 'bold 11px "JetBrains Mono", monospace';
+            ctx.fillText(r.pricingType, 515, curY + 4);
+
+            ctx.fillStyle = '#0f172a';
+            ctx.font = 'bold 12px "JetBrains Mono", monospace';
+            ctx.textAlign = 'right';
+            ctx.fillText(String(r.qty), 685, curY + 4);
+            ctx.fillText(fmtMoney(r.unitPrice), 795, curY + 4);
+            ctx.fillText(fmtMoney(r.lineTotal), canvasWidth - 48, curY + 4);
+            ctx.textAlign = 'left';
+
+            curY += rowHeight;
+          });
+
+          if (extraCount > 0) {
+            ctx.fillStyle = '#64748b';
+            ctx.font = 'italic 12px Inter, sans-serif';
+            ctx.fillText(`+ ${extraCount} additional line item(s) included in Total Amount of Sale & CSV export.`, 48, curY + 4);
+            curY += rowHeight;
+          }
+        }
+
+        // Grand Total Footer Strip
+        const totalBoxY = curY + 14;
+        ctx.fillStyle = '#0d1b16';
+        ctx.beginPath();
+        ctx.roundRect(32, totalBoxY, canvasWidth - 64, 58, 12);
+        ctx.fill();
+
+        ctx.fillStyle = '#34d399';
+        ctx.font = 'bold 14px "JetBrains Mono", monospace';
+        ctx.fillText('TOTAL AMOUNT OF SALE', 52, totalBoxY + 35);
+
+        ctx.fillStyle = '#ffffff';
+        ctx.font = 'bold 22px "JetBrains Mono", monospace';
+        ctx.textAlign = 'right';
+        ctx.fillText(fmtMoney(eod.totalAmountOfSale), canvasWidth - 52, totalBoxY + 36);
+        ctx.textAlign = 'left';
+
+        ctx.fillStyle = '#64748b';
+        ctx.font = '11px "JetBrains Mono", monospace';
+        ctx.fillText('KahaPOS Register • End of Day Summary PNG', 32, totalBoxY + 86);
+
+        const dataUrl = canvas.toDataURL('image/png');
+        triggerDownload(dataUrl, `kahapos-eod-summary-${eod.dateStamp}.png`, true);
+        showToast(`EOD PNG READY • TOTAL ${fmtMoney(eod.totalAmountOfSale)}`);
+      }
+
+      function copyTextFallback(text) {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'fixed';
+        ta.style.left = '-9999px';
+        document.body.appendChild(ta);
+        ta.select();
+        try {
+          document.execCommand('copy');
+          showToast('RECEIPT COPIED TO CLIPBOARD');
+        } catch (err) {
+          showToast('COPY NOT SUPPORTED');
+        }
+        document.body.removeChild(ta);
+      }
+
+      function openReceiptModal(receiptId) {
+        const rec = state.receipts.find((r) => r.id === receiptId);
+        if (!rec) return;
+        el.modalReceiptTitle.textContent = `${rec.ticketNo} • ${rec.timeLabel}`;
+        el.modalReceiptBody.innerHTML = `
+          <div class="text-slate-500">${escapeHtml(rec.fullStamp)}</div>
+          <div class="border-t border-dashed border-slate-300 pt-2 space-y-1.5">
+            ${(rec.lines || [])
+              .map((l) => `
+                <div class="flex justify-between gap-2">
+                  <span>${l.qty}x ${escapeHtml(l.name)} ${l.isManualPrice ? '[MANUAL]' : ''}</span>
+                  <span class="font-bold">${fmtMoney(l.lineTotal)}</span>
+                </div>
+              `)
+              .join('')}
+          </div>
+          <div class="border-t border-dashed border-slate-300 pt-2 space-y-1">
+            <div class="flex justify-between"><span>Subtotal</span><span>${fmtMoney(rec.subtotal)}</span></div>
+            ${rec.discount > 0 ? `<div class="flex justify-between text-rose-700"><span>Discount</span><span>-${fmtMoney(rec.discount)}</span></div>` : ''}
+            ${rec.tax > 0 ? `<div class="flex justify-between"><span>Tax</span><span>${fmtMoney(rec.tax)}</span></div>` : ''}
+            <div class="flex justify-between text-sm font-extrabold text-slate-950 pt-1"><span>TOTAL</span><span>${fmtMoney(rec.total)}</span></div>
+            <div class="flex justify-between text-slate-600"><span>Cash Tendered</span><span>${fmtMoney(rec.cashTendered)}</span></div>
+            <div class="flex justify-between font-bold text-emerald-700"><span>Change</span><span>${fmtMoney(rec.changeDue)}</span></div>
+          </div>
+        `;
+        el.receiptModal.classList.remove('hidden');
+        el.receiptModal.classList.add('flex');
+      }
+
+      function closeReceiptModal() {
+        el.receiptModal.classList.add('hidden');
+        el.receiptModal.classList.remove('flex');
+      }
+
+      function bindEvents() {
+        el.toastDismiss.addEventListener('click', () => {
+          el.toastBar.classList.remove('opacity-100', 'translate-y-0');
+          el.toastBar.classList.add('opacity-0', 'translate-y-2');
+        });
+
+        el.closeReceiptModal.addEventListener('click', closeReceiptModal);
+        el.doneReceiptModal.addEventListener('click', closeReceiptModal);
+        el.receiptModal.addEventListener('click', (e) => {
+          if (e.target === el.receiptModal) closeReceiptModal();
+        });
+
+        // Receipt line interactions (select, qty +/-, price override, remove)
+        el.receiptLinesContainer.addEventListener('click', (e) => {
+          const remBtn = e.target.closest('[data-remove-line]');
+          if (remBtn) {
+            const lineId = remBtn.getAttribute('data-remove-line');
+            state.cart = state.cart.filter((l) => l.lineId !== lineId);
+            if (state.selectedLineId === lineId) {
+              state.selectedLineId = state.cart.length ? state.cart[state.cart.length - 1].lineId : null;
+            }
+            saveState();
+            renderAll();
+            return;
+          }
+
+          const decBtn = e.target.closest('[data-qty-dec]');
+          if (decBtn) {
+            const lineId = decBtn.getAttribute('data-qty-dec');
+            const line = state.cart.find((l) => l.lineId === lineId);
+            if (!line) return;
+            if (line.qty <= 1) {
+              state.cart = state.cart.filter((l) => l.lineId !== lineId);
+              if (state.selectedLineId === lineId) state.selectedLineId = null;
+            } else {
+              line.qty -= 1;
+              state.selectedLineId = line.lineId;
+            }
+            saveState();
+            renderAll();
+            return;
+          }
+
+          const incBtn = e.target.closest('[data-qty-inc]');
+          if (incBtn) {
+            const lineId = incBtn.getAttribute('data-qty-inc');
+            const line = state.cart.find((l) => l.lineId === lineId);
+            if (!line) return;
+            line.qty += 1;
+            state.selectedLineId = line.lineId;
+            saveState();
+            renderAll();
+            return;
+          }
+
+          const lineCard = e.target.closest('[data-receipt-line]');
+          if (lineCard && !e.target.closest('input')) {
+            state.selectedLineId = lineCard.getAttribute('data-receipt-line');
+            saveState();
+            renderReceiptLines();
+            renderHeaderAndVfd();
+          }
+        });
+
+        el.receiptLinesContainer.addEventListener('change', (e) => {
+          const priceInput = e.target.closest('[data-line-price-input]');
+          if (!priceInput) return;
+          const lineId = priceInput.getAttribute('data-line-price-input');
+          overrideLinePrice(lineId, priceInput.value);
+        });
+
+        // Summary tax, discount, cash tendered & quick cash
+        el.summaryTaxToggle.addEventListener('change', (e) => {
+          state.applyTax = e.target.checked;
+          saveState();
+          renderSummaryAndTender();
+          renderHeaderAndVfd();
+        });
+
+        el.summaryDiscountInput.addEventListener('input', (e) => {
+          const val = parseFloat(e.target.value);
+          state.discount = Number.isFinite(val) && val >= 0 ? val : 0;
+          saveState();
+          renderSummaryAndTender();
+          renderHeaderAndVfd();
+        });
+
+        el.cashTenderedInput.addEventListener('input', (e) => {
+          state.cashTendered = e.target.value;
+          saveState();
+          renderSummaryAndTender();
+        });
+
+        el.quickCashRow.addEventListener('click', (e) => {
+          const btn = e.target.closest('[data-cash]');
+          if (!btn) return;
+          const mode = btn.getAttribute('data-cash');
+          const totals = computeTotals();
+          if (mode === 'EXACT') {
+            state.cashTendered = totals.grandTotal.toFixed(2);
+          } else {
+            const addAmt = parseFloat(mode) || 0;
+            const current = parseFloat(state.cashTendered) || 0;
+            state.cashTendered = (current + addAmt).toFixed(2);
+          }
+          saveState();
+          renderSummaryAndTender();
+        });
+
+        // Recent receipts modal trigger
+        el.recentReceiptLog.addEventListener('click', (e) => {
+          const btn = e.target.closest('[data-open-receipt]');
+          if (!btn) return;
+          openReceiptModal(btn.getAttribute('data-open-receipt'));
+        });
+
+        // Complete Sale / Void / Copy / Print / EOD Exports
+        el.completeSaleBtn.addEventListener('click', completeSaleAndNewTicket);
+        el.voidTicketBtn.addEventListener('click', voidCurrentTicket);
+        el.copyReceiptBtn.addEventListener('click', () => {
+          const txt = buildReceiptPlainText();
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(txt).then(() => showToast('RECEIPT COPIED')).catch(() => copyTextFallback(txt));
+          } else {
+            copyTextFallback(txt);
+          }
+        });
+        el.printSummaryBtn.addEventListener('click', () => {
+          window.print();
+        });
+        el.copySaleSummaryBtn.addEventListener('click', () => {
+          const txt = buildFullSaleSummaryText();
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(txt).then(() => showToast('SALE SUMMARY COPIED')).catch(() => copyTextFallback(txt));
+          } else {
+            copyTextFallback(txt);
+          }
+        });
+        el.eodCsvBtn.addEventListener('click', generateEndOfDayCsv);
+        el.eodPngBtn.addEventListener('click', generateEndOfDayPng);
+
+        el.toggleSalesLogBtn.addEventListener('click', () => {
+          state.salesLogVisible = !state.salesLogVisible;
+          saveState();
+          renderRecentReceiptLog();
+        });
+        el.resetDemoBtn.addEventListener('click', () => {
+          localStorage.removeItem(STORAGE_KEY);
+          state = createDefaultState();
+          keypadBuffer = '';
+          el.keypadBufferReadout.textContent = '0.00';
+          saveState();
+          renderAll();
+          renderEncoderTable();
+          showToast('DEMO RESET TO DEFAULTS');
+        });
+
+        // View switching
+        el.tabRegisterBtn.addEventListener('click', () => switchView('register'));
+        el.tabEncoderBtn.addEventListener('click', () => switchView('encoder'));
+        el.quickOpenEncoderBtn.addEventListener('click', () => switchView('encoder'));
+        el.backToRegisterBtn.addEventListener('click', () => switchView('register'));
+
+        // Register search & category keys
+        el.registerSearch.addEventListener('input', (e) => {
+          state.searchQuery = e.target.value;
+          renderItemKeysGrid();
+        });
+
+        el.registerCategoryKeys.addEventListener('click', (e) => {
+          const btn = e.target.closest('[data-reg-cat]');
+          if (!btn) return;
+          state.activeCategory = btn.getAttribute('data-reg-cat') || 'ALL';
+          saveState();
+          renderCategoryKeys();
+          renderItemKeysGrid();
+        });
+
+        // Big item key click
+        el.registerItemGrid.addEventListener('click', (e) => {
+          const keyBtn = e.target.closest('[data-item-key-id]');
+          if (!keyBtn) return;
+          addCatalogItemToCart(keyBtn.getAttribute('data-item-key-id'));
+        });
+
+        // Manual / Open Price form submit
+        el.manualEntryForm.addEventListener('submit', (e) => {
+          e.preventDefault();
+          addManualOpenItem(el.manualItemName.value, el.manualItemPrice.value, el.manualItemQty.value);
+          el.manualItemName.value = '';
+          el.manualItemPrice.value = '';
+          el.manualItemQty.value = '1';
+          keypadBuffer = '';
+          el.keypadBufferReadout.textContent = '0.00';
+        });
+
+        // Apply entered price as manual override to selected or last line
+        el.manualToSelectedBtn.addEventListener('click', () => {
+          const priceVal = parseFloat(el.manualItemPrice.value || keypadBuffer);
+          if (!Number.isFinite(priceVal) || priceVal < 0) {
+            showToast('ENTER PRICE TO OVERRIDE');
+            return;
+          }
+          const target = state.cart.find((l) => l.lineId === state.selectedLineId) || state.cart[state.cart.length - 1];
+          if (!target) {
+            showToast('NO CART LINE TO OVERRIDE');
+            return;
+          }
+          overrideLinePrice(target.lineId, priceVal);
+          el.manualItemPrice.value = '';
+          keypadBuffer = '';
+          el.keypadBufferReadout.textContent = '0.00';
+        });
+
+        // Tactile Numeric Keypad
+        el.registerNumpad.addEventListener('click', (e) => {
+          const key = e.target.closest('[data-num]');
+          if (!key) return;
+          const token = key.getAttribute('data-num');
+
+          if (token === 'CLR') {
+            keypadBuffer = '';
+            el.manualItemPrice.value = '';
+            el.keypadBufferReadout.textContent = '0.00';
+            return;
+          }
+          if (token === 'BKSP') {
+            keypadBuffer = keypadBuffer.slice(0, -1);
+            el.manualItemPrice.value = keypadBuffer;
+            el.keypadBufferReadout.textContent = keypadBuffer || '0.00';
+            return;
+          }
+          if (token === 'ADD_MANUAL') {
+            const val = parseFloat(keypadBuffer || el.manualItemPrice.value);
+            if (!Number.isFinite(val) || val < 0) {
+              showToast('TYPE AMOUNT ON NUMPAD FIRST');
+              return;
+            }
+            addManualOpenItem(el.manualItemName.value, val, el.manualItemQty.value);
+            el.manualItemName.value = '';
+            el.manualItemPrice.value = '';
+            keypadBuffer = '';
+            el.keypadBufferReadout.textContent = '0.00';
+            return;
+          }
+          if (token === 'SET_OVERRIDE') {
+            const val = parseFloat(keypadBuffer || el.manualItemPrice.value);
+            const target = state.cart.find((l) => l.lineId === state.selectedLineId) || state.cart[state.cart.length - 1];
+            if (!target || !Number.isFinite(val) || val < 0) {
+              showToast('SELECT LINE & TYPE PRICE');
+              return;
+            }
+            overrideLinePrice(target.lineId, val);
+            el.manualItemPrice.value = '';
+            keypadBuffer = '';
+            el.keypadBufferReadout.textContent = '0.00';
+            return;
+          }
+
+          if (token === '.' && keypadBuffer.includes('.')) return;
+          if (keypadBuffer.length >= 9) return;
+          keypadBuffer = keypadBuffer === '0' && token !== '.' ? token : keypadBuffer + token;
+          el.manualItemPrice.value = keypadBuffer;
+          el.keypadBufferReadout.textContent = keypadBuffer;
+        });
+
+        // Second Layer Encoder actions
+        el.encodeForm.addEventListener('submit', (e) => {
+          e.preventDefault();
+          const name = el.encName.value.trim();
+          const sku = el.encSku.value.trim();
+          const category = el.encCategory.value;
+          const price = parseFloat(el.encPrice.value);
+          if (!name || !Number.isFinite(price) || price < 0) {
+            showToast('ENTER ITEM NAME & PRICE');
+            return;
+          }
+          const newItem = {
+            id: uid('itm'),
+            name,
+            sku: sku || `K-${String(state.catalog.length + 1).padStart(2, '0')}`,
+            category,
+            price,
+            active: true
+          };
+          state.catalog.push(newItem);
+          saveState();
+          renderEncoderTable();
+          renderHeaderAndVfd();
+          el.encodeForm.reset();
+          el.encName.focus();
+          showToast(`LOADED KEY: ${name.toUpperCase()}`);
+        });
+
+        // Quick Starter Presets
+        document.querySelectorAll('[data-preset]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const key = btn.getAttribute('data-preset');
+            const presetList = PRESETS[key];
+            if (!presetList) return;
+            state.catalog = presetList.map((i) => ({ ...i, id: uid('itm'), active: true }));
+            state.activeCategory = 'ALL';
+            saveState();
+            renderEncoderTable();
+            renderHeaderAndVfd();
+            showToast(`LOADED ${key.toUpperCase()} PRESET`);
+          });
+        });
+
+        // Bulk Paste Loader
+        el.bulkPasteInput.addEventListener('input', updateBulkPreview);
+        el.fillSampleBulkBtn.addEventListener('click', () => {
+          el.bulkPasteInput.value = [
+            'Spanish Latte, Drinks, 145.00, D-10',
+            'Tuna Melt Sandwich - 165.00',
+            'Blueberry Muffin, 95.00',
+            'Oat Milk Upgrade, Add-ons, 35.00, A-02'
+          ].join('\n');
+          updateBulkPreview();
+        });
+
+        el.bulkAppendBtn.addEventListener('click', () => {
+          const parsed = parseBulkLines(el.bulkPasteInput.value);
+          if (parsed.length === 0) {
+            showToast('NO VALID LINES TO APPEND');
+            return;
+          }
+          state.catalog.push(...parsed.map(({ id, name, sku, category, price, active }) => ({ id, name, sku, category, price, active })));
+          saveState();
+          renderEncoderTable();
+          renderHeaderAndVfd();
+          el.bulkPasteInput.value = '';
+          updateBulkPreview();
+          showToast(`APPENDED ${parsed.length} ITEM(S)`);
+        });
+
+        el.bulkReplaceBtn.addEventListener('click', () => {
+          const parsed = parseBulkLines(el.bulkPasteInput.value);
+          if (parsed.length === 0) {
+            showToast('NO VALID LINES TO LOAD');
+            return;
+          }
+          state.catalog = parsed.map(({ id, name, sku, category, price, active }) => ({ id, name, sku, category, price, active }));
+          state.activeCategory = 'ALL';
+          saveState();
+          renderEncoderTable();
+          renderHeaderAndVfd();
+          el.bulkPasteInput.value = '';
+          updateBulkPreview();
+          showToast(`LOADED ${parsed.length} ITEM(S) INTO REGISTER`);
+        });
+
+        el.clearAllCatalogBtn.addEventListener('click', () => {
+          state.catalog = [];
+          state.activeCategory = 'ALL';
+          saveState();
+          renderEncoderTable();
+          renderHeaderAndVfd();
+          showToast('CLEARED ALL LOADED ITEMS');
+        });
+
+        el.encoderTableBody.addEventListener('change', (e) => {
+          const nameInp = e.target.closest('[data-enc-name-id]');
+          if (nameInp) {
+            const id = nameInp.getAttribute('data-enc-name-id');
+            const item = state.catalog.find((c) => c.id === id);
+            const trimmed = nameInp.value.trim();
+            if (!item || !trimmed) {
+              renderEncoderTable();
+              return;
+            }
+            item.name = trimmed;
+            state.cart.forEach((line) => {
+              if (line.catalogId === id) line.name = trimmed;
+            });
+            saveState();
+            renderHeaderAndVfd();
+            showToast(`RENAMED KEY: ${trimmed.toUpperCase()}`);
+            return;
+          }
+
+          const inp = e.target.closest('[data-enc-price-id]');
+          if (!inp) return;
+          const id = inp.getAttribute('data-enc-price-id');
+          const val = parseFloat(inp.value);
+          const item = state.catalog.find((c) => c.id === id);
+          if (!item || !Number.isFinite(val) || val < 0) {
+            renderEncoderTable();
+            return;
+          }
+          item.price = val;
+          inp.value = val.toFixed(2);
+          state.cart.forEach((line) => {
+            if (line.catalogId === id && !line.isManualPrice) {
+              line.catalogPrice = val;
+              line.unitPrice = val;
+            }
+          });
+          saveState();
+          renderHeaderAndVfd();
+          showToast(`UPDATED PRICE: ${item.name.toUpperCase()}`);
+        });
+
+        el.encoderTableBody.addEventListener('click', (e) => {
+          const tog = e.target.closest('[data-enc-toggle-id]');
+          if (tog) {
+            const id = tog.getAttribute('data-enc-toggle-id');
+            const item = state.catalog.find((c) => c.id === id);
+            if (!item) return;
+            item.active = item.active === false ? true : false;
+            saveState();
+            renderEncoderTable();
+            renderHeaderAndVfd();
+            showToast(`${item.name.toUpperCase()} ${item.active ? 'ACTIVE ON REGISTER' : 'HIDDEN'}`);
+            return;
+          }
+
+          const dup = e.target.closest('[data-enc-dup-id]');
+          if (dup) {
+            const id = dup.getAttribute('data-enc-dup-id');
+            const item = state.catalog.find((c) => c.id === id);
+            if (!item) return;
+            state.catalog.push({
+              ...item,
+              id: uid('itm'),
+              name: `${item.name} (Copy)`,
+              active: true
+            });
+            saveState();
+            renderEncoderTable();
+            renderHeaderAndVfd();
+            showToast(`DUPLICATED ${item.name.toUpperCase()}`);
+            return;
+          }
+
+          const del = e.target.closest('[data-enc-del-id]');
+          if (!del) return;
+          const id = del.getAttribute('data-enc-del-id');
+          state.catalog = state.catalog.filter((c) => c.id !== id);
+          saveState();
+          renderEncoderTable();
+          renderHeaderAndVfd();
+          showToast('DELETED ITEM KEY');
+        });
+
+        window.addEventListener('storage', (e) => {
+          if (e.key === STORAGE_KEY) {
+            loadState();
+            renderAll();
+            renderEncoderTable();
+          }
+        });
+      }
+
+      function init() {
+        loadState();
+        renderAll();
+        renderEncoderTable();
+        bindEvents();
+      }
+
+      init();
+    })();
+  </script>
+</body>
+</html>
